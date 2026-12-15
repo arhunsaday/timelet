@@ -20,13 +20,14 @@ struct MainWindow: View {
                 .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } detail: {
             detail
-                .navigationTitle(isSearching ? "Search" : navTitle)
+                .navigationTitle(isSearching ? String(localized: "Search") : navTitle)
                 .navigationSubtitle(isSearching ? "" : navSubtitle)
                 .toolbar { toolbar }
         }
         .searchable(text: $ui.searchText, placement: .toolbar, prompt: "Tasks and notes")
         .modifier(SearchFocus(request: ui.searchRequest))
         .navigationSplitViewStyle(.balanced)
+        .overlay(alignment: .top) { SaveErrorBanner() }
         .sheet(item: $ui.addEntry) { AddEntryView(request: $0) }
         .sheet(item: $editingProject) { ProjectEditorView(project: $0) }
         .onAppear { ui.openMainWindow = { openWindow(id: "main") } }
@@ -68,9 +69,9 @@ struct MainWindow: View {
         } else {
             ToolbarItemGroup(placement: .navigation) {
                 Button { ui.shiftDay(-1) } label: { Image(systemName: "chevron.backward") }
-                    .help("Previous \(ui.pagingName.lowercased()) (⌘[)")
+                    .help(ui.previousHelp)
                 Button { ui.shiftDay(1) } label: { Image(systemName: "chevron.forward") }
-                    .help("Next \(ui.pagingName.lowercased()) (⌘])")
+                    .help(ui.nextHelp)
                     .disabled(isCurrentPeriod)
                 Button { pickingDate.toggle() } label: { Image(systemName: "calendar") }
                     .help("Go to date… (⇧⌘T)")
@@ -117,9 +118,9 @@ struct MainWindow: View {
 
     private var currentPeriodTitle: String {
         switch ui.pagingUnit {
-        case .weekOfYear: "This Week"
-        case .month: "This Month"
-        default: "Today"
+        case .weekOfYear: String(localized: "This Week")
+        case .month: String(localized: "This Month")
+        default: String(localized: "Today")
         }
     }
 
@@ -134,7 +135,7 @@ struct MainWindow: View {
         switch ui.selection {
         case .today: Format.dayTitle(ui.selectedDate, now: engine.now)
         case .week: Format.weekTitle(ui.selectedDate, now: engine.now)
-        case .statistics: "Statistics"
+        case .statistics: String(localized: "Statistics")
         case .project: selectedProject?.name ?? ""
         }
     }
@@ -144,12 +145,37 @@ struct MainWindow: View {
         case .today: Format.longDate(ui.selectedDate)
         case .week: Format.weekSubtitle(ui.selectedDate)
         case .statistics: ui.statsPeriod.title(ui.selectedDate, now: engine.now)
-        case .project: "Project"
+        case .project: String(localized: "Project")
         }
     }
 
     private var isCurrentPeriod: Bool {
         Calendar.current.isDate(ui.selectedDate, equalTo: engine.now, toGranularity: ui.pagingUnit)
+    }
+}
+
+/// Shown while changes cannot be written to disk.
+private struct SaveErrorBanner: View {
+    @Environment(TrackingEngine.self) private var engine
+
+    var body: some View {
+        if let error = engine.saveError {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                Text("Changes can't be saved: \(error)")
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("Show Backups") {
+                    NSWorkspace.shared.activateFileViewerSelecting([Backups.directory(for: AppModel.storeURL())])
+                }
+            }
+            .font(.system(size: 12.5))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Color.red.opacity(0.9), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .padding(12)
+        }
     }
 }
 

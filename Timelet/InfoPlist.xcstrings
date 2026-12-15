@@ -1,0 +1,16 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSCalendarsFullAccessUsageDescription": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timelet suggère la réunion en cours et propose d’enregistrer les réunions dans le temps non suivi."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

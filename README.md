@@ -36,28 +36,36 @@ The check-in is built to be answered in under two seconds without touching the m
 | **⌥⏎** | Start the task with a focus session |
 | **⎋** or click away | Keep going |
 | **⌘N** | Add a note to the entry |
-| `… 20m ago`, `… since 14:30`, `… @9:15` | Start the task in the past; the previous task ends at that moment |
+| `… 20m ago`, `… since 14:30`, `… @9:15` (`… il y a 20 min`, `… depuis 14h30`) | Start the task in the past; the previous task ends at that moment |
 | ⋯ menu | Pause, stop, done for today, or don't ask for a while |
 
 Suggestions are ranked: whole-label prefix, then activity prefix, then word prefix, then substring, then letters in order (`tlelec` finds *Timelet: Electron refactor*), ties broken by most recently used. A suggestion is only picked by ⏎ when what you typed is clearly its beginning, so a new task name never silently becomes an old one.
+
+On an empty field, the list starts with what fits the moment: the calendar meeting you're in (picking it backdates the task to the meeting's start), then the tasks you usually answer while this app, or this window title, is in front. Timelet learns this from your answers only, on this Mac.
 
 ## Everything else
 
 | | |
 | --- | --- |
-| **Today** | Total, the day as a timeline (click a dashed gap to fill it, right-click to stretch the block before or after over it), and one card per project. The running task is shown live |
-| **Week** | Day-by-day list for any week with per-project totals; click a day's header to open it |
+| **Today** | Total, the day as a timeline, and one card per project. The running task is shown live. On the timeline, drag a block or its edges (5-minute steps, never over a neighbour), right-click to split it at the pointer or merge it with the previous block of the same task, click a dashed gap to fill it |
+| **Review the day** | **Done for today** (or Tracking › Review Day) lists untracked gaps and blocks under 5 minutes, with one-click fixes: log the meeting from your calendar, extend the previous task, merge, delete |
+| **Week** | Day-by-day list for any week with per-project totals, or a timesheet grid (projects × days) that copies as a table for pasting into a spreadsheet; click a day's header to open it |
+| **Undo** | **⌘Z / ⇧⌘Z** for every edit: add, edit, move, resize, split, merge, delete. Tracking itself (switching, pausing) is not undone. Merging projects and renaming tasks ask first instead |
 | **Statistics** | Charts by day and by project for any week or month |
-| **Projects** | Click a project in the sidebar: this week, this month, all time, its tasks ranked by time, and its latest blocks |
+| **Projects** | Click a project in the sidebar: this week, this month, all time, its tasks ranked by time, and its latest blocks. Right-click a task to rename it or move it to another project; renaming a project to an existing name merges them. Archived projects still count in past totals |
 | **Search** | **⌘F** finds any task, project or note across everything tracked |
 | **Breaks** | After 90 minutes of work without a break (configurable, across task switches), a card offers a short break that pauses tracking and offers to resume when it ends |
 | **Focus sessions** | Pomodoro on the running task (**⌥⌘F**): focus, then a break that pauses tracking and resumes the task when it ends. Check-ins wait while you focus. Lengths in Settings |
-| **Add time** | **⌘N**. One field understands `45m`, `1h30`, `9-10:30`, `2pm to 3:15pm`, optionally after a day (`yesterday 9-10`, `mon 2pm to 3pm`); it shows the exact interval, and warns about overlaps or future times. Opened from a gap, it suggests the tasks either side first. **Add & Next** (⌥⏎) keeps it open for the next stretch |
+| **Add time** | **⌘N**. One field understands `45m`, `1h30`, `9-10:30`, `2pm to 3:15pm`, optionally after a day (`yesterday 9-10`, `mon 2pm to 3pm`), and the French equivalents (`hier de 14h à 15h30`, `lun. 2 heures`); it shows the exact interval, and warns about overlaps or future times. Opened from a gap, it suggests the tasks either side first. **Add & Next** (⌥⏎) keeps it open for the next stretch |
 | **Edit** | Click any block. Autocomplete for the task, ±5/15 min nudges for start and end, *Track again*, delete (with **Undo**) |
 | **Menu bar** | Timer, task and timer, today's total, or icon only. The popover shows today's total, the next check-in, and switches to a recent task in one click |
 | **Work hours** | Days and hours when check-ins happen. **Done for today** stops and stays quiet until the next working day |
-| **Rounding** | Round reported durations to 1–30 minutes. Recorded times are never changed, so switching it off is lossless |
-| **Export** | **⇧⌘E**: CSV for today, this/last week, this/last month, or everything |
+| **Rounding** | Round reported totals to 1–30 minutes, once per project per day, so twenty 1-minute blocks never become 100 minutes. Recorded times are never changed, so switching it off is lossless |
+| **Export** | **⇧⌘E**: CSV for today, this/last week, this/last month, or everything. Rows carry exact minutes |
+| **Calendar** | Optional (Settings › General): suggests the meeting you're in at check-in, and offers to log meetings that fall in untracked time |
+| **Shortcuts & links** | Shortcuts actions (start a task, pause, stop, check in, current task) and Siri phrases. A Focus filter can pause check-ins. Links: `timelet://track?task=Client-X:%20Review`, `pause`, `resume`, `stop`, `checkin`, `add?task=…&when=9-10` |
+| **Backups** | A copy of the data every day (30 kept) in the data folder's `Backups`. Settings › Data › Restore… relaunches on the chosen copy and keeps the current data aside. If the data can't be opened at launch, Timelet offers the latest backup instead of crashing |
+| **Language** | English and French, following the system language |
 | **Dock** | Optional: run from the menu bar only |
 
 ### Shortcuts
@@ -104,7 +112,7 @@ xcodebuild -project Timelet.xcodeproj -scheme Timelet -derivedDataPath build bui
 xcodebuild -project Timelet.xcodeproj -scheme Timelet -derivedDataPath build test
 ```
 
-Data lives in `~/Library/Application Support/Timelet/Timelet.store` (Settings › Data › Show in Finder). Early builds used SwiftData's shared `default.store`; it is adopted on first launch only if it really contains Timelet's tables.
+Data lives in `~/Library/Application Support/Timelet/Timelet.store` (Settings › Data › Show in Finder). Debug builds are a separate app, **Timelet Debug** (`com.timelet.app.debug`, link scheme `timelet-debug://`), with their own data in `~/Library/Application Support/Timelet Debug`, so running from Xcode never touches the data of the Timelet you use every day. The store schema is versioned (`TimeletSchemaV1` + `TimeletMigrationPlan`): a change to the models needs a new schema version and a migration stage. Early builds used SwiftData's shared `default.store`; it is adopted on first launch only if it really contains Timelet's tables.
 
 ### Trying it with demo data
 
@@ -186,18 +194,21 @@ replace the local `TrackingEngine` later without touching views.
 Timelet/
 ├── TimeletApp.swift          # @main: scenes (window · menu bar · settings), commands, store location, global shortcuts
 ├── Models/                   # SwiftData @Model: Project · Activity · Entry  (+ SampleData)
-├── Store/TrackingStore.swift # TrackingStore + TrackingEngine: tracking, check-in schedule, away time, launch recovery, search
+├── Store/TrackingStore.swift # TrackingStore + TrackingEngine: tracking, edits and their undo, check-in schedule, away time, launch recovery, search
+├── Store/Backups.swift       # daily SQLite copies, restore on next launch
+├── Store/ContextMemory.swift # what you answer per app / window word / meeting, fading over time
+├── Store/ContextSuggester.swift # orders check-in suggestions by context and reads the calendar (EventKit)
 ├── Store/Pomodoro.swift      # focus/break cycle on top of the engine
 ├── Store/BreakReminder.swift # break suggestions after long stretches of work
 ├── Settings/                 # AppSettings (UserDefaults-backed @Observable) · LoginItem (SMAppService)
 ├── Design/Theme.swift        # color / radius tokens from the handoff (light + tuned dark)
-├── Support/                  # parsers (entries, durations, ranges) · Ranking · GlobalHotkey (Carbon) · IdleMonitor · Exporter
+├── Support/                  # parsers (entries, durations, ranges) · Ranking · Totals (rounding) · WorkContext · TimeletURL · Intents · GlobalHotkey (Carbon) · IdleMonitor · Exporter
 └── Views/
     ├── Main/                 # NavigationSplitView: Sidebar · DayView (timeline) · WeekView · StatisticsView · ProjectDetailView · SearchResultsView · Add/Edit sheets
     ├── CheckIn/              # FloatingPanel · CheckInController · CheckInPanel · NudgeView (gentle reminder) · CornerCard (focus and break cards)
     ├── MenuBar/              # MenuBarExtra label + popover
     └── Settings/             # General · Shortcuts (recorder) · Projects
-TimeletTests/                 # parsing, ranking, TrackingEngine, Pomodoro and BreakReminder with an in-memory store and a fake clock
+TimeletTests/                 # parsing, ranking, TrackingEngine, undo, totals, backups, context suggestions, Pomodoro and BreakReminder with an in-memory store and a fake clock
 scripts/brand.swift           # draws the app icon at every size + brand/logo.svg
 ```
 

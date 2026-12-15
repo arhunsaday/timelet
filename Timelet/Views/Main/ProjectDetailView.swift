@@ -19,32 +19,32 @@ struct ProjectModel {
     let tasks: [ProjectTask]
     let recent: [Entry]
 
-    static func build(project: Project, now: Date, recentLimit: Int = 30) -> ProjectModel {
+    /// Week, month and all-time totals are rounded per Settings (`step`); task totals are exact.
+    static func build(project: Project, now: Date, step: TimeInterval, recentLimit: Int = 30) -> ProjectModel {
         let cal = Calendar.current
         let week = cal.dateInterval(of: .weekOfYear, for: now)
         let month = cal.dateInterval(of: .month, for: now)
-        var w: TimeInterval = 0, m: TimeInterval = 0, all: TimeInterval = 0
         var tasks: [ProjectTask] = []
         var entries: [Entry] = []
         for activity in project.activities {
             var total: TimeInterval = 0
             var last = Date.distantPast
             for entry in activity.entries {
-                let d = entry.duration(asOf: now)
-                total += d
+                total += entry.duration(asOf: now)
                 last = max(last, entry.start)
-                if week?.contains(entry.start) ?? false { w += d }
-                if month?.contains(entry.start) ?? false { m += d }
                 entries.append(entry)
             }
-            all += total
             if !activity.entries.isEmpty {
                 tasks.append(ProjectTask(id: activity.persistentModelID, label: activity.label, name: activity.name,
                                          total: total, lastUsed: last))
             }
         }
         let recent = entries.sorted { $0.start > $1.start }.prefix(recentLimit)
-        return ProjectModel(week: w, month: m, allTime: all, tasks: tasks.sorted { $0.total > $1.total }, recent: Array(recent))
+        func total(in interval: DateInterval?) -> TimeInterval {
+            Totals.sum(entries.filter { interval?.contains($0.start) ?? true }, now: now, step: step)
+        }
+        return ProjectModel(week: total(in: week), month: total(in: month), allTime: total(in: nil),
+                            tasks: tasks.sorted { $0.total > $1.total }, recent: Array(recent))
     }
 }
 
@@ -72,9 +72,11 @@ struct ProjectDetailContent: View {
     let now: Date
     var onSelect: (Entry) -> Void = { _ in }
     @Environment(TrackingEngine.self) private var engine
+    @Environment(AppSettings.self) private var settings
+    @State private var renaming: Activity?
 
     var body: some View {
-        let model = ProjectModel.build(project: project, now: now)
+        let model = ProjectModel.build(project: project, now: now, step: settings.roundingStep)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 stat("This week", model.week)
@@ -93,6 +95,12 @@ struct ProjectDetailContent: View {
                     ForEach(Array(model.tasks.enumerated()), id: \.element.id) { index, task in
                         if index > 0 { Hairline() }
                         TaskRow(task: task, share: task.total / max(model.allTime, 1), colorHex: project.colorHex, now: now)
+                            .contextMenu {
+                                Button("Rename or Move…") {
+                                    renaming = project.activities.first { $0.persistentModelID == task.id }
+                                }
+                                Button("Track Now") { engine.track(task.label) }
+                            }
                     }
                 }
                 section("Latest") {
@@ -103,9 +111,10 @@ struct ProjectDetailContent: View {
                 }
             }
         }
+        .sheet(item: $renaming) { TaskRenameView(activity: $0) }
     }
 
-    private func stat(_ title: String, _ value: TimeInterval) -> some View {
+    private func stat(_ title: LocalizedStringKey, _ value: TimeInterval) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
@@ -120,7 +129,7 @@ struct ProjectDetailContent: View {
         .groupedCard()
     }
 
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+    private func section(_ title: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {
         VStack(spacing: 0) {
             HStack {
                 Text(title)
@@ -194,7 +203,7 @@ private struct RecentRow: View {
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.textTertiary)
                 .frame(width: 84, alignment: .leading)
-            Text(entry.isRunning ? "\(Format.clock(entry.start)) – now" : Format.timeRange(entry.start, entry.end ?? now))
+            Text(entry.isRunning ? String(localized: "\(Format.clock(entry.start)) – now") : Format.timeRange(entry.start, entry.end ?? now))
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.textTertiary)
                 .monospacedDigit()
@@ -218,6 +227,6 @@ private struct RecentRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onEdit)
         .onHover { hovering = $0 }
-        .help(entry.trimmedNote ?? "Edit")
+        .help(entry.trimmedNote ?? String(localized: "Edit"))
     }
 }

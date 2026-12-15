@@ -33,12 +33,15 @@ struct DaySummary {
     let totalTracked: TimeInterval
     var isEmpty: Bool { projects.isEmpty }
 
-    static func build(entries: [Entry], day: Date, now: Date) -> DaySummary {
+    /// Project totals are rounded per Settings (`step`); rows keep exact durations.
+    static func build(entries: [Entry], day: Date, now: Date, step: TimeInterval) -> DaySummary {
         let cal = Calendar.current
         var buckets: [PersistentIdentifier: (project: Project, rows: [EntryRow])] = [:]
         var blocks: [EntryRow] = []
-        for entry in entries where cal.isDate(entry.start, inSameDayAs: day) {
-            guard let activity = entry.activity, let project = activity.project, !project.isArchived else { continue }
+        let dayEntries = entries.filter { cal.isDate($0.start, inSameDayAs: day) }
+        let totals = Totals.byProject(dayEntries, now: now, step: step)
+        for entry in dayEntries {
+            guard let activity = entry.activity, let project = activity.project else { continue }
             let row = EntryRow(
                 id: entry.persistentModelID, entry: entry, name: activity.name, colorHex: project.colorHex,
                 start: entry.start, end: entry.end ?? now, total: entry.duration(asOf: now), isRunning: entry.end == nil
@@ -53,7 +56,7 @@ struct DaySummary {
                 id: bucket.project.persistentModelID,
                 name: bucket.project.name,
                 colorHex: bucket.project.colorHex,
-                total: rows.reduce(0) { $0 + $1.total },
+                total: totals[bucket.project.persistentModelID] ?? 0,
                 rows: rows
             )
         }
@@ -75,14 +78,20 @@ struct DaySummary {
         return out
     }
 
+    /// The day's untracked stretches: from the start of work (or the first block, if earlier) to
+    /// now for today, or to the last block for another day.
+    func untracked(day: Date, now: Date, workStartMinutes: Int) -> [DateInterval] {
+        let workStart = Calendar.current.startOfDay(for: day).addingTimeInterval(TimeInterval(workStartMinutes * 60))
+        let from = min(blocks.first?.start ?? workStart, workStart)
+        let to = Calendar.current.isDate(day, inSameDayAs: now) ? now : (blocks.map(\.end).max() ?? from)
+        return gaps(from: from, to: to)
+    }
+
+    /// Finished blocks under five minutes: usually a slip worth merging or deleting.
+    var shortBlocks: [EntryRow] { blocks.filter { !$0.isRunning && $0.total < 5 * 60 } }
+
     /// Per-project totals for a given day (sidebar), keyed by project id.
-    static func projectTotals(entries: [Entry], day: Date, now: Date) -> [PersistentIdentifier: TimeInterval] {
-        let cal = Calendar.current
-        var totals: [PersistentIdentifier: TimeInterval] = [:]
-        for entry in entries where cal.isDate(entry.start, inSameDayAs: day) {
-            guard let project = entry.activity?.project, !project.isArchived else { continue }
-            totals[project.persistentModelID, default: 0] += entry.duration(asOf: now)
-        }
-        return totals
+    static func projectTotals(entries: [Entry], day: Date, now: Date, step: TimeInterval) -> [PersistentIdentifier: TimeInterval] {
+        Totals.byProject(entries.filter { Calendar.current.isDate($0.start, inSameDayAs: day) }, now: now, step: step)
     }
 }

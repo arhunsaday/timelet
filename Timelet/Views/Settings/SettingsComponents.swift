@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Uppercase group label above an inset settings card (e.g. "TRACKING").
 struct SettingsSectionLabel: View {
-    let text: String
+    let text: LocalizedStringKey
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
@@ -17,7 +17,7 @@ struct SettingsSectionLabel: View {
 
 /// A label + trailing control row inside a settings card.
 struct SettingsRow<Control: View>: View {
-    let label: String
+    let label: LocalizedStringKey
     @ViewBuilder var control: () -> Control
 
     var body: some View {

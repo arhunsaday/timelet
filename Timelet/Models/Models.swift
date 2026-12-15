@@ -59,17 +59,10 @@ final class Entry {
 
     var isRunning: Bool { end == nil }
 
-    /// Rounding step for reported durations (Settings › Round durations), in seconds; 0 = exact.
-    /// Applied when reading, never written back, so stored blocks never overlap.
-    nonisolated(unsafe) static var reportingStep: TimeInterval = 0
-
-    /// Elapsed time; for a running entry this grows relative to `now` and is never rounded.
-    /// Completed entries are rounded to the nearest `reportingStep` (at least one step).
+    /// Exact elapsed time; for a running entry this grows relative to `now`. Rounded totals
+    /// come from `Totals`.
     func duration(asOf now: Date = .now) -> TimeInterval {
-        let exact = max(0, (end ?? now).timeIntervalSince(start))
-        let step = Self.reportingStep
-        guard end != nil, step > 0, exact > 0 else { return exact }
-        return max(step, (exact / step).rounded() * step)
+        max(0, (end ?? now).timeIntervalSince(start))
     }
 
     /// The note if it has non-whitespace content, else `nil`.
@@ -85,4 +78,18 @@ extension Entry {
         let s = interval.start, e = interval.end
         return #Predicate { $0.start >= s && $0.start < e }
     }
+}
+
+// MARK: - Schema versions
+
+/// The store's schema history. A change to the models adds a version here (with frozen copies of
+/// the old models) and a migration stage, so an existing store is upgraded rather than refused.
+enum TimeletSchemaV1: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+    static var models: [any PersistentModel.Type] { [Project.self, Activity.self, Entry.self] }
+}
+
+enum TimeletMigrationPlan: SchemaMigrationPlan {
+    static var schemas: [any VersionedSchema.Type] { [TimeletSchemaV1.self] }
+    static var stages: [MigrationStage] { [] }
 }

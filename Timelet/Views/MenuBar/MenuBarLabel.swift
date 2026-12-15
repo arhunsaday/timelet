@@ -26,7 +26,7 @@ struct MenuBarLabel: View {
             if pomodoro.isActive { return Format.stopwatchCompact(pomodoro.remaining) }
             return engine.runningEntry != nil ? Format.stopwatchCompact(engine.elapsed) : nil
         case .taskAndTimer:
-            if pomodoro.isOnBreak { return "Break \(Format.stopwatchCompact(pomodoro.remaining))" }
+            if pomodoro.isOnBreak { return String(localized: "Break \(Format.stopwatchCompact(pomodoro.remaining))") }
             guard let activity = engine.currentActivity else { return nil }
             let name = activity.name.count > 22 ? String(activity.name.prefix(21)) + "…" : activity.name
             return "\(name) \(Format.stopwatchCompact(pomodoro.isFocusing ? pomodoro.remaining : engine.elapsed))"

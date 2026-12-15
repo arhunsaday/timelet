@@ -73,7 +73,7 @@ private struct EntryRowView: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 if !compact {
-                    Text(row.isRunning ? "\(Format.clock(row.start)) – now" : Format.timeRange(row.start, row.end))
+                    Text(row.isRunning ? String(localized: "\(Format.clock(row.start)) – now") : Format.timeRange(row.start, row.end))
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.textTertiary)
                         .monospacedDigit()
@@ -122,6 +122,9 @@ private struct EntryRowView: View {
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString("\(row.entry.activity?.label.asDisplayLabel ?? row.name) — \(Format.duration(row.total))", forType: .string)
+                }
+                if let previous = engine.mergeCandidate(before: row.entry) {
+                    Button("Merge with Previous") { engine.merge(previous, row.entry) }
                 }
                 Divider()
                 Button("Delete", role: .destructive) { engine.deleteEntry(row.entry) }

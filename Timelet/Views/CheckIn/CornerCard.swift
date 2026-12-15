@@ -48,16 +48,17 @@ struct BreakCard: View {
     var body: some View {
         switch event {
         case .due(let worked):
-            CornerCard(icon: "figure.walk", title: "Time for a break?",
-                       subtitle: "\(Format.duration(worked)) of work without one") {
+            CornerCard(icon: "figure.walk", title: String(localized: "Time for a break?"),
+                       subtitle: String(localized: "\(Format.duration(worked)) of work without one")) {
                 Button("Later") { reminder.later(); onClose() }
                     .buttonStyle(SecondaryButtonStyle())
                 Button("Take \(breakMinutes) min") { reminder.takeBreak(); onClose() }
                     .buttonStyle(PrimaryButtonStyle())
             }
         case .breakOver:
-            CornerCard(icon: "figure.walk", title: "Break's over",
-                       subtitle: engine.lastActivityLabel.map { "Back to \($0.asDisplayLabel)?" } ?? "Ready to start again?") {
+            CornerCard(icon: "figure.walk", title: String(localized: "Break's over"),
+                       subtitle: engine.lastActivityLabel.map { String(localized: "Back to \($0.asDisplayLabel)?") }
+                           ?? String(localized: "Ready to start again?")) {
                 Button("Not yet", action: onClose)
                     .buttonStyle(SecondaryButtonStyle())
                 Button("Resume") { reminder.resume(); onClose() }

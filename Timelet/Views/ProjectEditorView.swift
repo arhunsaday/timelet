@@ -10,6 +10,10 @@ struct ProjectEditorView: View {
     @State private var name: String
     @State private var colorHex: String
     @State private var confirmingDelete = false
+    @State private var confirmingMerge = false
+
+    /// The project that already has the typed name: saving merges into it.
+    private var mergeTarget: Project? { engine.project(named: name, otherThan: project) }
 
     init(project: Project) {
         self.project = project
@@ -29,6 +33,11 @@ struct ProjectEditorView: View {
                     TextField("Name", text: $name)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 13))
+                    if let target = mergeTarget {
+                        Label("Merges into “\(target.name)”", systemImage: "arrow.triangle.merge")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.accent)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Color")
@@ -57,10 +66,21 @@ struct ProjectEditorView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save") { save() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button(mergeTarget == nil ? "Save" : "Merge…") {
+                    if mergeTarget == nil { save() } else { confirmingMerge = true }
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                .confirmationDialog("Merge “\(project.name)” into “\(mergeTarget?.name ?? "")”?",
+                                    isPresented: $confirmingMerge, titleVisibility: .visible) {
+                    Button("Merge") {
+                        if let target = mergeTarget { engine.mergeProject(project, into: target) }
+                        dismiss()
+                    }
+                } message: {
+                    Text("Its tasks and blocks move there. This can't be undone.")
+                }
             }
         }
         .padding(20)

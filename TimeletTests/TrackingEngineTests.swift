@@ -29,10 +29,6 @@ final class TrackingEngineTests: XCTestCase {
         engine = makeEngine()
     }
 
-    override func tearDown() {
-        Entry.reportingStep = 0
-    }
-
     private func makeEngine() -> TrackingEngine {
         let e = TrackingEngine(context: container.mainContext, settings: settings, clock: { [unowned self] in clock.now },
                                defaults: defaults, startTimers: false)
@@ -133,23 +129,157 @@ final class TrackingEngineTests: XCTestCase {
 
     // MARK: Entries
 
-    func testDeleteCanBeUndone() throws {
+    func testDeleteCanBeUndoneAndRedone() throws {
         engine.addEntry(text: "A: x", start: start, end: start.addingTimeInterval(1800), note: "n")
         engine.deleteEntry(try XCTUnwrap(entries.first))
         XCTAssertTrue(entries.isEmpty)
-        engine.undoDelete()
+        XCTAssertEqual(engine.recentlyDeleted?.label, "A:x")
+        engine.undo()
         XCTAssertEqual(entries.first?.note, "n")
         XCTAssertEqual(entries.first?.end, start.addingTimeInterval(1800))
+        engine.redo()
+        XCTAssertTrue(entries.isEmpty)
     }
 
-    func testRoundingIsReportedNotStored() throws {
-        Entry.reportingStep = 300
+    func testEditsUndoInOrder() throws {
+        engine.addEntry(text: "A: x", start: start, end: start.addingTimeInterval(1800), note: nil)
+        let entry = try XCTUnwrap(entries.first)
+        engine.updateEntry(entry, text: "B: y", start: start, end: start.addingTimeInterval(3600), note: "edited")
+        engine.setInterval(entry, start: start.addingTimeInterval(600), end: start.addingTimeInterval(4200))
+        engine.undo()
+        XCTAssertEqual(entries.first?.start, start)
+        XCTAssertEqual(entries.first?.activity?.label, "B:y")
+        engine.undo()
+        XCTAssertEqual(entries.first?.activity?.label, "A:x")
+        XCTAssertEqual(entries.first?.end, start.addingTimeInterval(1800))
+        XCTAssertNil(entries.first?.note)
+        engine.undo()
+        XCTAssertTrue(entries.isEmpty)
+        XCTAssertFalse(engine.canUndo)
+    }
+
+    func testTrackingIsNotUndoable() {
+        engine.track("A: x")
+        advance(30)
+        engine.pause()
+        XCTAssertFalse(engine.canUndo)
+        engine.addEntry(text: "B: y", start: start.addingTimeInterval(-3600), end: start, note: nil)
+        engine.resume()
+        advance(10)
+        engine.undo() // removes the added block, leaves tracking alone
+        XCTAssertEqual(entries.map { $0.activity?.label }, ["A:x", "A:x"])
+        XCTAssertNotNil(engine.runningEntry)
+    }
+
+    func testDeletingTheRunningBlockStopsItAndUndoBringsItBackFinished() throws {
+        engine.track("A: x")
+        advance(30)
+        engine.deleteEntry(try XCTUnwrap(engine.runningEntry))
+        XCTAssertNil(engine.runningEntry)
+        XCTAssertTrue(entries.isEmpty)
+        engine.undo()
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries.first?.end, clock.now)
+        XCTAssertNil(engine.runningEntry)
+    }
+
+    func testSplitAndMergeAreInverse() throws {
+        engine.addEntry(text: "A: x", start: start, end: start.addingTimeInterval(3600), note: "n")
+        engine.split(try XCTUnwrap(entries.first), at: start.addingTimeInterval(1200))
+        XCTAssertEqual(entries.map(\.start), [start, start.addingTimeInterval(1200)])
+        XCTAssertEqual(entries.map(\.end), [start.addingTimeInterval(1200), start.addingTimeInterval(3600)])
+        XCTAssertEqual(entries.map(\.note), ["n", "n"])
+        let second = entries[1]
+        XCTAssertEqual(engine.mergeCandidate(before: second)?.persistentModelID, entries[0].persistentModelID)
+        engine.merge(entries[0], second)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries.first?.start, start)
+        XCTAssertEqual(entries.first?.end, start.addingTimeInterval(3600))
+        XCTAssertEqual(entries.first?.note, "n\nn")
+    }
+
+    func testSplittingTheRunningBlockKeepsItRunning() throws {
+        engine.track("A: x")
+        advance(60)
+        engine.split(try XCTUnwrap(engine.runningEntry), at: start.addingTimeInterval(1200))
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertEqual(entries[0].end, start.addingTimeInterval(1200))
+        XCTAssertEqual(engine.runningEntry?.start, start.addingTimeInterval(1200))
+    }
+
+    func testMergeOnlyJoinsTheSameTask() throws {
+        engine.addEntry(text: "A: x", start: start, end: start.addingTimeInterval(600), note: nil)
+        engine.addEntry(text: "A: y", start: start.addingTimeInterval(600), end: start.addingTimeInterval(1200), note: nil)
+        XCTAssertNil(engine.mergeCandidate(before: entries[1]))
+        engine.merge(entries[0], entries[1])
+        XCTAssertEqual(entries.count, 2)
+    }
+
+    func testRenamingOntoAnExistingProjectMergesThem() throws {
+        engine.addEntry(text: "Client: Bug", start: start, end: start.addingTimeInterval(600), note: nil)
+        engine.addEntry(text: "client-x: Bug", start: start.addingTimeInterval(600), end: start.addingTimeInterval(1200), note: nil)
+        engine.addEntry(text: "client-x: Call", start: start.addingTimeInterval(1200), end: start.addingTimeInterval(1800), note: nil)
+        let projects = try container.mainContext.fetch(FetchDescriptor<Project>())
+        let source = try XCTUnwrap(projects.first { $0.name == "client-x" })
+        engine.renameProject(source, to: "Client")
+        let after = try container.mainContext.fetch(FetchDescriptor<Project>())
+        XCTAssertEqual(after.map(\.name), ["Client"])
+        XCTAssertEqual(Set(after[0].activities.map(\.name)), ["Bug", "Call"])
+        XCTAssertEqual(after[0].activities.first { $0.name == "Bug" }?.entries.count, 2)
+        XCTAssertFalse(engine.canUndo, "a merge clears the history instead of half-undoing")
+    }
+
+    func testProjectPropertiesUndo() throws {
+        engine.addEntry(text: "A: x", start: start, end: start.addingTimeInterval(600), note: nil)
+        let project = try XCTUnwrap(entries.first?.activity?.project)
+        let color = project.colorHex
+        engine.renameProject(project, to: "B")
+        engine.setProjectColor(project, hex: "000000")
+        engine.undo()
+        XCTAssertEqual(project.colorHex, color)
+        engine.undo()
+        XCTAssertEqual(project.name, "A")
+        engine.redo()
+        XCTAssertEqual(project.name, "B")
+    }
+
+    func testRenamingATaskOntoAnotherJoinsOrMovesIt() throws {
+        engine.addEntry(text: "A: bug fix", start: start, end: start.addingTimeInterval(600), note: nil)
+        engine.addEntry(text: "A: Bugfix", start: start.addingTimeInterval(600), end: start.addingTimeInterval(1200), note: nil)
+        let typo = try XCTUnwrap(entries.first?.activity)
+        engine.renameActivity(typo, to: "A: Bugfix")
+        XCTAssertEqual(Set(entries.compactMap { $0.activity?.label }), ["A:Bugfix"])
+        let bugfix = try XCTUnwrap(entries.first?.activity)
+        engine.renameActivity(bugfix, to: "B: Bugfix")
+        XCTAssertEqual(Set(entries.compactMap { $0.activity?.label }), ["B:Bugfix"])
+    }
+
+    func testSuggestionsFollowEdits() throws {
+        XCTAssertTrue(engine.allSuggestions().isEmpty)
+        engine.track("A: x")
+        XCTAssertEqual(engine.allSuggestions().map(\.label), ["A:x"])
+        XCTAssertNotNil(engine.projectColorHex(named: "a"))
+        engine.renameProject(try XCTUnwrap(engine.currentActivity?.project), to: "Renamed")
+        XCTAssertEqual(engine.allSuggestions().map(\.label), ["Renamed:x"])
+        XCTAssertNil(engine.projectColorHex(named: "A"))
+    }
+
+    func testArchivedProjectsKeepTheirHistory() throws {
+        engine.addEntry(text: "Old: x", start: start, end: start.addingTimeInterval(1800), note: nil)
+        engine.setProjectArchived(try XCTUnwrap(entries.first?.activity?.project), true)
+        XCTAssertEqual(engine.total(on: start), 1800)
+        XCTAssertTrue(engine.allSuggestions().isEmpty, "archived projects leave the suggestions")
+    }
+
+    func testRoundingIsPerProjectPerDayAndNotStored() throws {
+        settings.roundToMinutes = 5
         engine.addEntry(text: "A: x", start: start, end: start.addingTimeInterval(7 * 60), note: nil)
-        engine.addEntry(text: "A: y", start: start, end: start.addingTimeInterval(8 * 60), note: nil)
-        engine.addEntry(text: "A: z", start: start, end: start.addingTimeInterval(60), note: nil)
-        let d = entries.map { $0.duration() }.sorted()
-        XCTAssertEqual(d, [300, 300, 600])
-        XCTAssertEqual(entries.first { $0.activity?.name == "x" }?.end, start.addingTimeInterval(7 * 60))
+        engine.addEntry(text: "A: y", start: start.addingTimeInterval(600), end: start.addingTimeInterval(18 * 60), note: nil)
+        engine.addEntry(text: "A: z", start: start.addingTimeInterval(1200), end: start.addingTimeInterval(21 * 60), note: nil)
+        engine.addEntry(text: "B: w", start: start.addingTimeInterval(1800), end: start.addingTimeInterval(31 * 60), note: nil)
+        // A: 7 + 8 + 1 = 16 min → 15; B: 1 min → 5. Rounding each block would give 25.
+        XCTAssertEqual(engine.total(on: start), 20 * 60)
+        XCTAssertEqual(entries.first { $0.activity?.name == "x" }?.duration(), 7 * 60)
     }
 
     // MARK: Check-in schedule
@@ -303,10 +433,52 @@ final class TrackingEngineTests: XCTestCase {
     func testDaySummaryGaps() {
         engine.addEntry(text: "A: x", start: start, end: start.addingTimeInterval(3600), note: nil)
         engine.addEntry(text: "A: y", start: start.addingTimeInterval(5400), end: start.addingTimeInterval(7200), note: nil)
-        let summary = DaySummary.build(entries: entries, day: start, now: start.addingTimeInterval(9000))
+        let summary = DaySummary.build(entries: entries, day: start, now: start.addingTimeInterval(9000), step: 0)
         let gaps = summary.gaps(from: start.addingTimeInterval(-1800), to: start.addingTimeInterval(9000))
         XCTAssertEqual(gaps.map(\.duration), [1800, 1800, 1800])
         XCTAssertEqual(summary.totalTracked, 5400)
+    }
+
+    func testUntrackedRunsFromWorkStartToNowAndFlagsSlips() {
+        settings.workStartMinutes = 9 * 60
+        engine.addEntry(text: "A: x", start: start, end: start.addingTimeInterval(3600), note: nil)          // 10–11
+        engine.addEntry(text: "A: y", start: start.addingTimeInterval(3600), end: start.addingTimeInterval(3720), note: nil) // 2 min slip
+        let now = start.addingTimeInterval(3 * 3600) // 13:00
+        let summary = DaySummary.build(entries: entries, day: start, now: now, step: 0)
+        let gaps = summary.untracked(day: start, now: now, workStartMinutes: settings.workStartMinutes)
+        XCTAssertEqual(gaps, [DateInterval(start: start.addingTimeInterval(-3600), end: start),
+                              DateInterval(start: start.addingTimeInterval(3720), end: now)])
+        XCTAssertEqual(summary.shortBlocks.map(\.name), ["y"])
+    }
+
+    func testTimesheetRowsAddUp() {
+        settings.roundToMinutes = 15
+        engine.addEntry(text: "A: x", start: start, end: start.addingTimeInterval(50 * 60), note: nil)
+        engine.addEntry(text: "B: y", start: start.addingTimeInterval(86_400), end: start.addingTimeInterval(86_400 + 20 * 60), note: nil)
+        let model = WeekModel.build(entries: entries, weekDate: start, now: start, step: settings.roundingStep)
+        let lines = model.timesheetText.split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false) }
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertEqual(lines[0].count, 9)
+        XCTAssertEqual(lines[1].first, "A")
+        XCTAssertEqual(lines[1].last, "0:45")
+        XCTAssertEqual(lines[2].last, "0:15")
+        XCTAssertEqual(lines[3].last, "1:00")
+    }
+
+    func testAFocusKeepsCheckInsQuiet() {
+        engine.track("A: x")
+        XCTAssertTrue(engine.canAsk)
+        engine.quietForFocus = true
+        XCTAssertFalse(engine.canAsk)
+        var asked = 0
+        engine.onAskDue = { asked += 1 }
+        advance(25)
+        engine.checkAsk(at: clock.now)
+        XCTAssertEqual(asked, 0)
+        engine.quietForFocus = false
+        advance(1)
+        engine.checkAsk(at: clock.now)
+        XCTAssertEqual(asked, 1)
     }
 
     // MARK: Gaps

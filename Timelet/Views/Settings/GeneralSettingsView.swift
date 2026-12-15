@@ -12,7 +12,9 @@ struct GeneralSettingsView: View {
 struct GeneralSettingsContent: View {
     @Environment(TrackingEngine.self) private var engine
     @Environment(AppSettings.self) private var settingsEnv
+    @Environment(ContextSuggester.self) private var suggester
     @State private var launchAtLogin = LoginItem.isEnabled
+    @State private var canReadTitles = WorkContext.canReadWindowTitles
 
     private static let weekdays = Calendar.current.veryShortStandaloneWeekdaySymbols
 
@@ -34,7 +36,7 @@ struct GeneralSettingsContent: View {
                     }
                     .labelsHidden().pickerStyle(.menu).fixedSize()
                 }
-                SettingsFootnote(text: settings.checkInStyle.help)
+                SettingsFootnote(verbatim: settings.checkInStyle.help)
                 Hairline()
                 SettingsRow(label: "Only during work hours") {
                     Toggle("", isOn: $settings.workHoursOnly)
@@ -68,6 +70,45 @@ struct GeneralSettingsContent: View {
                         }
                     }
                 }
+            }
+
+            SettingsSectionLabel(text: "SUGGESTIONS").padding(.top, 8)
+            SettingsCard {
+                SettingsRow(label: "Learn from the app in front") {
+                    Toggle("", isOn: $settings.contextFromApps)
+                        .labelsHidden().toggleStyle(.switch).tint(Theme.toggleOn)
+                }
+                if settings.contextFromApps {
+                    Hairline()
+                    SettingsRow(label: "Also from window titles") {
+                        Toggle("", isOn: Binding(
+                            get: { settings.contextFromWindowTitles },
+                            set: { on in
+                                settings.contextFromWindowTitles = on
+                                if on && !WorkContext.canReadWindowTitles { WorkContext.requestWindowTitleAccess() }
+                            }))
+                            .labelsHidden().toggleStyle(.switch).tint(Theme.toggleOn)
+                    }
+                    if settings.contextFromWindowTitles && !canReadTitles {
+                        SettingsFootnote(text: "Allow Timelet in System Settings › Privacy & Security › Accessibility.")
+                    }
+                }
+                Hairline()
+                SettingsRow(label: "Suggest calendar events") {
+                    Toggle("", isOn: Binding(
+                        get: { settings.calendarSuggestions && suggester.calendarAuthorized },
+                        set: { on in
+                            settings.calendarSuggestions = on
+                            if on && !suggester.calendarAuthorized {
+                                Task { settings.calendarSuggestions = await suggester.requestCalendarAccess() }
+                            }
+                        }))
+                        .labelsHidden().toggleStyle(.switch).tint(Theme.toggleOn)
+                }
+                SettingsFootnote(text: "Timelet learns from your check-in answers. Nothing leaves this Mac.")
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                canReadTitles = WorkContext.canReadWindowTitles
             }
 
             SettingsSectionLabel(text: "TRACKING").padding(.top, 8)
@@ -117,7 +158,7 @@ struct GeneralSettingsContent: View {
                 SettingsRow(label: "Suggest a break after") {
                     Picker("", selection: $settings.breakReminderMinutes) {
                         ForEach(AppSettings.breakReminderOptions, id: \.self) { m in
-                            Text(m == 0 ? "Never" : m % 60 == 0 ? "\(m / 60) \(m == 60 ? "hour" : "hours")" : "\(m) minutes").tag(m)
+                            Text(m == 0 ? "Never" : m == 60 ? "1 hour" : m % 60 == 0 ? "\(m / 60) hours" : "\(m) minutes").tag(m)
                         }
                     }
                     .labelsHidden().pickerStyle(.menu).fixedSize()
@@ -169,10 +210,44 @@ struct GeneralSettingsContent: View {
                         NSWorkspace.shared.activateFileViewerSelecting([AppModel.storeURL()])
                     }
                 }
+                Hairline()
+                SettingsRow(label: "Daily backups") {
+                    Button("Restore…") { restoreBackup() }
+                        .disabled(latestBackup == nil)
+                }
+                SettingsFootnote(verbatim: backupFootnote)
             }
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 10)
+    }
+
+    private var latestBackup: URL? { Backups.list(for: AppModel.storeURL()).first }
+
+    private var backupFootnote: String {
+        guard let latest = latestBackup, let day = Backups.date(of: latest) else {
+            return String(localized: "The first backup is made today.")
+        }
+        return String(localized: "Latest: \(Format.monthDay(day)). The last \(Backups.keep) days are kept.")
+    }
+
+    /// Picks a backup, confirms, and restores it at relaunch (the store must be closed).
+    private func restoreBackup() {
+        let store = AppModel.storeURL()
+        let panel = NSOpenPanel()
+        panel.directoryURL = Backups.directory(for: store)
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Restore")
+        guard panel.runModal() == .OK, let backup = panel.url else { return }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Replace your data with \(backup.deletingPathExtension().lastPathComponent)?")
+        alert.informativeText = String(localized: "Timelet restarts. Your current data is kept in the Backups folder.")
+        alert.addButton(withTitle: String(localized: "Restore and Restart"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Backups.scheduleRestore(backup)
+        Backups.relaunch()
     }
 
     /// Weekdays in the user's calendar order (Monday first in most of Europe).
@@ -182,7 +257,7 @@ struct GeneralSettingsContent: View {
     }
 
     /// Binds a minutes-from-midnight setting to a `Date` for the time pickers.
-    private func minutesRow(_ label: String, _ value: Binding<Int>, _ options: [Int]) -> some View {
+    private func minutesRow(_ label: LocalizedStringKey, _ value: Binding<Int>, _ options: [Int]) -> some View {
         SettingsRow(label: label) {
             Picker("", selection: value) {
                 ForEach(options, id: \.self) { Text("\($0) minutes").tag($0) }
@@ -204,9 +279,13 @@ struct GeneralSettingsContent: View {
 
 /// Explanatory text under a settings row.
 struct SettingsFootnote: View {
-    let text: String
+    private let content: Text
+
+    init(text: LocalizedStringKey) { content = Text(text) }
+    init(verbatim: String) { content = Text(verbatim) }
+
     var body: some View {
-        Text(text)
+        content
             .font(.system(size: 11))
             .foregroundStyle(Theme.textTertiary)
             .fixedSize(horizontal: false, vertical: true)

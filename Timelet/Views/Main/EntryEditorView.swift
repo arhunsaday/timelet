@@ -108,12 +108,12 @@ struct EntryEditorView: View {
                 Button(m > 0 ? "+\(m)" : "−\(-m)") { apply(m) }
                     .controlSize(.small)
                     .monospacedDigit()
-                    .help("\(m > 0 ? "Later" : "Earlier") by \(abs(m)) minutes")
+                    .help(m > 0 ? String(localized: "Later by \(m) minutes") : String(localized: "Earlier by \(-m) minutes"))
             }
         }
     }
 
-    private func labeled(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+    private func labeled(_ title: LocalizedStringKey, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))

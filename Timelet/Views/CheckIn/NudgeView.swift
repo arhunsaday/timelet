@@ -63,12 +63,12 @@ struct NudgeView: View {
     }
 
     private var title: String {
-        if let label = engine.currentActivity?.label { return "Still on \(label.asDisplayLabel)?" }
-        return "What are you working on?"
+        if let label = engine.currentActivity?.label { return String(localized: "Still on \(label.asDisplayLabel)?") }
+        return String(localized: "What are you working on?")
     }
 
     private var subtitle: String {
-        if engine.runningEntry != nil { return "\(Format.duration(engine.elapsed)) so far · ignore to keep going" }
-        return "Nothing is being tracked"
+        if engine.runningEntry != nil { return String(localized: "\(Format.duration(engine.elapsed)) so far · ignore to keep going") }
+        return String(localized: "Nothing is being tracked")
     }
 }

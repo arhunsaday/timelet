@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftData
 import Observation
+import OSLog
 
 /// The seam between UI and storage: views talk to tracking only through this protocol,
 /// so a networked store could replace `TrackingEngine` later without UI changes.
@@ -43,6 +44,8 @@ final class TrackingEngine: TrackingStore {
     /// UI hooks (wired to the check-in panel by the app).
     @ObservationIgnored var onAskDue: (() -> Void)?
     @ObservationIgnored var onAwayReturn: ((TimeInterval) -> Void)?
+    /// Done for Today was chosen: the app opens the day's review.
+    @ObservationIgnored var onDoneForToday: (() -> Void)?
     /// While this returns true, scheduled check-ins wait (a focus session is running).
     @ObservationIgnored var asksSuppressed: () -> Bool = { false }
     /// Injectable for tests.
@@ -57,6 +60,22 @@ final class TrackingEngine: TrackingStore {
     @ObservationIgnored private var awayStart: Date?
     /// The task that was running when the pending away period began.
     private(set) var pendingResumeLabel: String?
+    /// Why the last save failed, until a save succeeds again.
+    private(set) var saveError: String?
+    /// Bumped after every save, undo and redo, so caches built from the store can refresh.
+    private(set) var revision = 0
+
+    /// Undo for edits to recorded time (adding, editing, splitting, merging and deleting blocks)
+    /// and to a project's name, color and archive state. Tracking itself (start, switch, pause,
+    /// away) happens in real time and is not undoable; merging or deleting projects and moving
+    /// tasks are confirmed instead and clear the history.
+    ///
+    /// SwiftData's own undo restores deleted models without their values, so each step records
+    /// the blocks it touched as values and puts them back.
+    @ObservationIgnored let undoManager = UndoManager()
+    @ObservationIgnored private var boxes: [ObjectIdentifier: EntryBox] = [:]
+    @ObservationIgnored private var suggestionCache: [TaskSuggestion]?
+    @ObservationIgnored private var colorCache: [String: String]?
     @ObservationIgnored private var lastHeartbeat: Date = .distantPast
     @ObservationIgnored private var lastSlowTick: Date = .distantPast
 
@@ -78,6 +97,8 @@ final class TrackingEngine: TrackingStore {
         self.now = clock()
         recoverOnLaunch()
         markCheckedIn()
+        // Every step is grouped explicitly (`recordUndo`), so steps never merge within a run-loop pass.
+        undoManager.groupsByEvent = false
         if startTimers {
             startTicker()
             observeSystem()
@@ -89,6 +110,10 @@ final class TrackingEngine: TrackingStore {
     /// Starts `text` (`Project:Activity`, optionally "20m ago" / "since 14:30"), ending whatever
     /// was running at that moment. The same task just keeps running (and takes the note).
     func track(_ text: String, note: String? = nil) {
+        untracked { trackNow(text, note: note) }
+    }
+
+    private func trackNow(_ text: String, note: String?) {
         let t = clock()
         now = t
         let parsed = EntryParser.checkIn(text, now: t)
@@ -99,7 +124,6 @@ final class TrackingEngine: TrackingStore {
 
         if let running = runningEntry, running.activity?.persistentModelID == activity.persistentModelID {
             if let note { running.note = note }
-            save()
             return
         }
 
@@ -115,18 +139,13 @@ final class TrackingEngine: TrackingStore {
         // Never overlap a completed block.
         if let floor = latestCompletedEnd(before: t), start < floor { start = floor }
         open(activity, at: start, note: note)
-        save()
     }
 
     /// Keeps the current task, resumes after a pause, or restarts the last task.
     func continuePrevious() {
         markCheckedIn()
         if isPaused { resume(); return }
-        if runningEntry == nil, let label = lastActivityLabel {
-            track(label)
-            return
-        }
-        save()
+        if runningEntry == nil, let label = lastActivityLabel { track(label) }
     }
 
     /// Starts an earlier entry's task again, now.
@@ -139,112 +158,356 @@ final class TrackingEngine: TrackingStore {
 
     func pause() {
         guard runningEntry != nil else { return }
-        close(at: clock())
-        isPaused = true
-        save()
+        untracked {
+            close(at: clock())
+            isPaused = true
+        }
     }
 
     func resume() {
         isPaused = false
         markCheckedIn()
-        if let label = lastActivityLabel { track(label) } else { save() }
+        if let label = lastActivityLabel { track(label) }
     }
 
     func stopTracking() {
-        close(at: clock())
-        isPaused = false
-        markCheckedIn()
-        save()
+        untracked {
+            close(at: clock())
+            isPaused = false
+            markCheckedIn()
+        }
     }
 
     /// Stops and stays quiet until the next working day.
     func doneForToday() {
         stopTracking()
         snoozedUntil = nextWorkStart(after: clock())
+        onDoneForToday?()
     }
 
     // MARK: - Entries
 
     func addEntry(text: String, start: Date, end: Date, note: String?) {
         guard end > start else { return }
-        let (p, a) = EntryParser.splitLabel(text)
-        let activity = findOrCreateActivity(named: a, in: findOrCreateProject(named: p))
-        context.insert(Entry(start: start, end: end, activity: activity, note: Self.cleaned(note)))
-        save()
+        undoable("Add Time", affecting: []) {
+            let (p, a) = EntryParser.splitLabel(text)
+            let activity = findOrCreateActivity(named: a, in: findOrCreateProject(named: p))
+            let entry = Entry(start: start, end: end, activity: activity, note: Self.cleaned(note))
+            context.insert(entry)
+            return [entry]
+        }
     }
 
     /// Edit a block: reassign its activity/group, adjust its interval, and set its note.
     func updateEntry(_ entry: Entry, text: String, start: Date, end: Date, note: String?) {
-        let (p, a) = EntryParser.splitLabel(text)
-        entry.activity = findOrCreateActivity(named: a, in: findOrCreateProject(named: p))
-        entry.start = start
-        if entry.end != nil { entry.end = max(start, end) }
-        entry.note = Self.cleaned(note)
-        if entry.persistentModelID == runningEntry?.persistentModelID { lastActivityLabel = entry.activity?.label }
-        save()
+        undoable("Edit Entry", affecting: [entry]) {
+            let (p, a) = EntryParser.splitLabel(text)
+            entry.activity = findOrCreateActivity(named: a, in: findOrCreateProject(named: p))
+            entry.start = start
+            if entry.end != nil { entry.end = max(start, end) }
+            entry.note = Self.cleaned(note)
+            if entry.persistentModelID == runningEntry?.persistentModelID { lastActivityLabel = entry.activity?.label }
+            return []
+        }
+    }
+
+    /// Moves or resizes a block, e.g. by dragging it on the timeline. A running block keeps
+    /// running: only its start moves.
+    func setInterval(_ entry: Entry, start: Date, end: Date) {
+        guard entry.end == nil || end > start else { return }
+        let resized = entry.end.map { end.timeIntervalSince(start) != $0.timeIntervalSince(entry.start) } ?? true
+        undoable(resized ? "Resize Entry" : "Move Entry", affecting: [entry]) {
+            entry.start = min(start, clock())
+            if entry.end != nil { entry.end = end }
+            return []
+        }
     }
 
     /// Stretches a block over the untracked `gap` next to it: a block ending where the gap starts
     /// now ends where it ends; a block starting where the gap ends now starts where it starts.
     func extend(_ entry: Entry, over gap: DateInterval) {
-        if entry.end == gap.start {
-            entry.end = gap.end
-        } else if entry.start == gap.end {
-            entry.start = gap.start
-        } else {
-            return
+        guard entry.end == gap.start || entry.start == gap.end else { return }
+        undoable("Extend Entry", affecting: [entry]) {
+            if entry.end == gap.start { entry.end = gap.end } else { entry.start = gap.start }
+            return []
         }
-        save()
+    }
+
+    /// Cuts a block in two at `date`, both halves on the same task with the same note.
+    func split(_ entry: Entry, at date: Date) {
+        let end = entry.end ?? clock()
+        guard date.timeIntervalSince(entry.start) >= 60, end.timeIntervalSince(date) >= 60 else { return }
+        undoable("Split Entry", affecting: [entry]) {
+            let half: Entry
+            if entry.end == nil {
+                // The running block keeps running as the second half.
+                half = Entry(start: entry.start, end: date, activity: entry.activity, note: entry.note)
+                entry.start = date
+            } else {
+                half = Entry(start: date, end: end, activity: entry.activity, note: entry.note)
+                entry.end = date
+            }
+            context.insert(half)
+            return [half]
+        }
+    }
+
+    /// Joins two blocks of the same task into one spanning both (and the gap between them).
+    /// The later block is kept, so a running block keeps running; notes are combined.
+    func merge(_ a: Entry, _ b: Entry) {
+        guard a.persistentModelID != b.persistentModelID,
+              a.activity?.persistentModelID == b.activity?.persistentModelID else { return }
+        let (earlier, later) = a.start <= b.start ? (a, b) : (b, a)
+        guard earlier.end != nil else { return }
+        undoable("Merge Entries", affecting: [earlier, later]) {
+            later.start = earlier.start
+            later.note = Self.cleaned([earlier.trimmedNote, later.trimmedNote].compactMap { $0 }.joined(separator: "\n"))
+            context.delete(earlier)
+            return []
+        }
+    }
+
+    /// The block of the same task just before `entry` on the same day, with nothing in between.
+    func mergeCandidate(before entry: Entry) -> Entry? {
+        let day = Format.dayInterval(entry.start)
+        guard let previous = entries(in: day).last(where: { $0.start < entry.start && $0.persistentModelID != entry.persistentModelID }),
+              previous.end != nil,
+              previous.activity?.persistentModelID == entry.activity?.persistentModelID else { return nil }
+        return previous
     }
 
     func deleteEntry(_ entry: Entry) {
-        if entry.persistentModelID == runningEntry?.persistentModelID { runningEntry = nil }
-        if let end = entry.end, let label = entry.activity?.label {
-            recentlyDeleted = DeletedEntry(label: label, start: entry.start, end: end, note: entry.note)
+        // A running block is stopped first, so Undo brings it back as a finished block.
+        if entry.persistentModelID == runningEntry?.persistentModelID {
+            untracked { close(at: clock()) }
+            guard entry.modelContext != nil, !entry.isDeleted else { return } // it was only seconds long
         }
-        context.delete(entry)
-        save()
+        let deleted = entry.activity.map { DeletedEntry(label: $0.label, duration: entry.duration(asOf: clock())) }
+        undoable("Delete Entry", affecting: [entry]) {
+            context.delete(entry)
+            return []
+        }
+        recentlyDeleted = deleted
     }
 
     /// The last deleted block, kept briefly so the UI can offer Undo.
     struct DeletedEntry: Equatable {
+        let id = UUID()
         let label: String
-        let start: Date
-        let end: Date
-        let note: String?
+        let duration: TimeInterval
     }
 
     private(set) var recentlyDeleted: DeletedEntry?
 
-    func undoDelete() {
-        guard let d = recentlyDeleted else { return }
-        recentlyDeleted = nil
-        addEntry(text: d.label, start: d.start, end: d.end, note: d.note)
+    func forgetDeleted() { recentlyDeleted = nil }
+
+    // MARK: - Undo
+
+    var canUndo: Bool { _ = revision; return undoManager.canUndo }
+    var canRedo: Bool { _ = revision; return undoManager.canRedo }
+    var undoTitle: String { _ = revision; return undoManager.undoMenuItemTitle }
+    var redoTitle: String { _ = revision; return undoManager.redoMenuItemTitle }
+
+    func undo() { if undoManager.canUndo { undoManager.undo() } }
+    func redo() { if undoManager.canRedo { undoManager.redo() } }
+
+    /// One block across undo and redo: restoring a deleted block makes a new `Entry`.
+    private final class EntryBox {
+        var entry: Entry?
+        init(_ entry: Entry) { self.entry = entry }
+        var live: Entry? { entry.flatMap { $0.modelContext != nil && !$0.isDeleted ? $0 : nil } }
     }
 
-    func forgetDeleted() { recentlyDeleted = nil }
+    private struct EntryState {
+        let label: String
+        let start: Date
+        let end: Date?
+        let note: String?
+    }
+
+    /// A block before and after an edit; `nil` means it did not exist.
+    private struct EntryChange {
+        let box: EntryBox
+        let before: EntryState?
+        let after: EntryState?
+    }
+
+    private func box(for entry: Entry) -> EntryBox {
+        if let box = boxes[ObjectIdentifier(entry)] { return box }
+        let box = EntryBox(entry)
+        boxes[ObjectIdentifier(entry)] = box
+        return box
+    }
+
+    private func state(of entry: Entry) -> EntryState {
+        EntryState(label: entry.activity?.label ?? "\(EntryParser.defaultProject):Untitled",
+                   start: entry.start, end: entry.end, note: entry.note)
+    }
+
+    /// Runs an edit to recorded time that touches `entries` and returns the blocks it created,
+    /// then saves it as one undoable step called `name`.
+    private func undoable(_ name: LocalizedStringResource, affecting entries: [Entry], _ body: () -> [Entry]) {
+        recentlyDeleted = nil
+        let before = entries.map { (box(for: $0), state(of: $0)) }
+        let created = body()
+        let changes = before.map { box, state in EntryChange(box: box, before: state, after: box.live.map(self.state(of:))) }
+            + created.map { EntryChange(box: box(for: $0), before: nil, after: state(of: $0)) }
+        save()
+        register(changes, name: name)
+    }
+
+    private func register(_ changes: [EntryChange], name: LocalizedStringResource) {
+        recordUndo(name) { engine in
+            engine.apply(changes.map { EntryChange(box: $0.box, before: $0.after, after: $0.before) }, name: name)
+        }
+    }
+
+    /// Registers `handler` as the way back from the step just done, as its own group (outside
+    /// an undo or redo, which group themselves).
+    private func recordUndo(_ name: LocalizedStringResource, _ handler: @escaping @MainActor (TrackingEngine) -> Void) {
+        let grouped = !undoManager.isUndoing && !undoManager.isRedoing
+        if grouped { undoManager.beginUndoGrouping() }
+        undoManager.registerUndo(withTarget: self) { engine in MainActor.assumeIsolated { handler(engine) } }
+        undoManager.setActionName(String(localized: name))
+        if grouped { undoManager.endUndoGrouping() }
+        revision += 1
+    }
+
+    /// Puts every block in `changes` in its `after` state, and registers the way back.
+    private func apply(_ changes: [EntryChange], name: LocalizedStringResource) {
+        recentlyDeleted = nil
+        untracked {
+            for change in changes {
+                guard let target = change.after else {
+                    if let entry = change.box.live { context.delete(entry) }
+                    continue
+                }
+                if let entry = change.box.live {
+                    if entry.activity?.label != target.label { entry.activity = activity(for: target.label) }
+                    entry.start = target.start
+                    // A block is never reopened: the running one is the engine's to manage.
+                    if let end = target.end, entry.end != nil { entry.end = end }
+                    entry.note = target.note
+                } else {
+                    let entry = Entry(start: target.start, end: target.end ?? target.start, activity: activity(for: target.label), note: target.note)
+                    context.insert(entry)
+                    change.box.entry = entry
+                    boxes[ObjectIdentifier(entry)] = change.box
+                }
+            }
+            if let running = runningEntry, running.modelContext == nil || running.isDeleted { runningEntry = nil }
+        }
+        register(changes, name: name)
+    }
+
+    private func activity(for label: String) -> Activity {
+        let (p, a) = EntryParser.splitLabel(label)
+        return findOrCreateActivity(named: a, in: findOrCreateProject(named: p))
+    }
+
+    /// A change the history cannot express happened: earlier steps no longer apply.
+    private func clearHistory() {
+        undoManager.removeAllActions()
+        boxes.removeAll()
+        revision += 1
+    }
 
     // MARK: - Projects
 
+    /// The other project already called `name`, if any: renaming onto it merges the two.
+    func project(named name: String, otherThan project: Project) -> Project? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ((try? context.fetch(FetchDescriptor<Project>())) ?? []).first {
+            $0.persistentModelID != project.persistentModelID && $0.name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame
+        }
+    }
+
+    /// Renames a project, or merges it into the project that already has that name.
     func renameProject(_ project: Project, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        project.name = trimmed
-        if let label = runningEntry?.activity?.label,
-           runningEntry?.activity?.project?.persistentModelID == project.persistentModelID {
-            lastActivityLabel = label
+        if let target = self.project(named: trimmed, otherThan: project) {
+            mergeProject(project, into: target)
+            return
         }
+        guard trimmed != project.name else { return }
+        let old = project.name
+        project.name = trimmed
+        refreshLabels()
         save()
+        recordUndo("Rename Project") { engine in
+            if project.modelContext != nil { engine.renameProject(project, to: old) }
+        }
+    }
+
+    /// Moves every task and block of `source` into `target`, then removes `source`. Tasks with
+    /// the same name are joined.
+    func mergeProject(_ source: Project, into target: Project) {
+        guard source.persistentModelID != target.persistentModelID else { return }
+        untracked {
+            for activity in source.activities {
+                move(activity, into: target, named: activity.name)
+            }
+            if target.isArchived && !source.isArchived { target.isArchived = false }
+            context.delete(source)
+            refreshLabels()
+        }
+        clearHistory()
+    }
+
+    /// Renames a task, moves it to another project (`Project: task`), or joins it with the task
+    /// that already has that label.
+    func renameActivity(_ activity: Activity, to label: String) {
+        let (p, a) = EntryParser.splitLabel(label)
+        guard let source = activity.project else { return }
+        let same = source.name.localizedCaseInsensitiveCompare(p) == .orderedSame
+        guard !(same && activity.name == a) else { return }
+        untracked {
+            let target = same ? source : findOrCreateProject(named: p)
+            move(activity, into: target, named: a)
+            refreshLabels()
+        }
+        clearHistory()
+    }
+
+    private func move(_ activity: Activity, into project: Project, named name: String) {
+        if let existing = project.activities.first(where: {
+            $0.persistentModelID != activity.persistentModelID && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+        }) {
+            for entry in activity.entries { entry.activity = existing }
+            context.delete(activity)
+        } else {
+            activity.name = name
+            activity.project = project
+        }
+    }
+
+    /// Keeps the remembered labels in step with renamed or merged projects and tasks.
+    private func refreshLabels() {
+        if let label = runningEntry?.activity?.label { lastActivityLabel = label }
+        if let label = pendingResumeLabel, findActivity(label) == nil { pendingResumeLabel = nil }
+        if let label = lastActivityLabel, runningEntry == nil, findActivity(label) == nil {
+            lastActivityLabel = latestEntry()?.activity?.label
+        }
     }
 
     func setProjectColor(_ project: Project, hex: String) {
+        guard project.colorHex != hex else { return }
+        let old = project.colorHex
         project.colorHex = hex
         save()
+        recordUndo("Change Color") { engine in
+            if project.modelContext != nil { engine.setProjectColor(project, hex: old) }
+        }
     }
 
     func setProjectArchived(_ project: Project, _ archived: Bool) {
+        guard project.isArchived != archived else { return }
         project.isArchived = archived
         save()
+        recordUndo(archived ? "Archive Project" : "Unarchive Project") { engine in
+            if project.modelContext != nil { engine.setProjectArchived(project, !archived) }
+        }
     }
 
     func deleteProject(_ project: Project) {
@@ -256,8 +519,8 @@ final class TrackingEngine: TrackingStore {
            EntryParser.splitLabel(label).project.caseInsensitiveCompare(project.name) == .orderedSame {
             lastActivityLabel = nil
         }
-        context.delete(project) // cascades to activities + entries
-        save()
+        untracked { context.delete(project) } // cascades to activities + entries
+        clearHistory()
     }
 
     // MARK: - Check-in schedule
@@ -283,15 +546,22 @@ final class TrackingEngine: TrackingStore {
 
     /// Whether a scheduled check-in would show right now.
     var canAsk: Bool {
-        !isPaused && !isSnoozed && pendingAway == nil && !asksSuppressed() && settings.isWorkTime(now)
+        !isPaused && !isSnoozed && !quietForFocus && pendingAway == nil && !asksSuppressed() && settings.isWorkTime(now)
     }
+
+    /// Set by Timelet's Focus filter (System Settings › Focus) while a Focus asks for quiet.
+    var quietForFocus = false
 
     // MARK: - Away periods (idle, sleep, lock, quit)
 
     /// Logs the away period as `text`, then resumes the task that was running before.
     func logAway(as text: String, note: String?) {
         if let away = pendingAway {
-            addEntry(text: text, start: away.start, end: away.end, note: note)
+            untracked {
+                let (p, a) = EntryParser.splitLabel(text)
+                let activity = findOrCreateActivity(named: a, in: findOrCreateProject(named: p))
+                context.insert(Entry(start: away.start, end: away.end, activity: activity, note: Self.cleaned(note)))
+            }
         }
         finishAway(resume: true)
     }
@@ -301,7 +571,7 @@ final class TrackingEngine: TrackingStore {
         let label = pendingResumeLabel
         pendingAway = nil
         pendingResumeLabel = nil
-        if resume, let label { track(label) } else { markCheckedIn(); save() }
+        if resume, let label { track(label) } else { markCheckedIn() }
     }
 
     func checkIdle() {
@@ -342,11 +612,12 @@ final class TrackingEngine: TrackingStore {
         let label = entry.activity?.label ?? lastActivityLabel
 
         // Carve the away period out of the running block.
-        if from.timeIntervalSince(entry.start) < 60 { context.delete(entry) } else { entry.end = from }
-        runningEntry = nil
-        lastActivityLabel = label
-        now = t
-        save()
+        untracked {
+            if from.timeIntervalSince(entry.start) < 60 { context.delete(entry) } else { entry.end = from }
+            runningEntry = nil
+            lastActivityLabel = label
+            now = t
+        }
 
         if away >= Self.longAway || !Calendar.current.isDate(from, inSameDayAs: t) {
             // Overnight / long break: stay stopped; the next check-in asks fresh.
@@ -369,7 +640,9 @@ final class TrackingEngine: TrackingStore {
     // MARK: - Lookups
 
     /// Every non-archived task, with how recently and how often it was used.
+    /// Cached until the next save, undo or redo, so typing in the check-in never walks the store.
     func allSuggestions() -> [TaskSuggestion] {
+        if let suggestionCache { return suggestionCache }
         let activities = (try? context.fetch(FetchDescriptor<Activity>())) ?? []
         var byLabel: [String: TaskSuggestion] = [:]
         for a in activities {
@@ -380,7 +653,9 @@ final class TrackingEngine: TrackingStore {
             if let existing = byLabel[s.label], existing.lastUsed > s.lastUsed { continue }
             byLabel[s.label] = s
         }
-        return Array(byLabel.values)
+        let all = Array(byLabel.values)
+        suggestionCache = all
+        return all
     }
 
     func suggestions(matching query: String, limit: Int = 6) -> [TaskSuggestion] {
@@ -388,16 +663,16 @@ final class TrackingEngine: TrackingStore {
     }
 
     func projectColorHex(named name: String) -> String? {
-        let projects = (try? context.fetch(FetchDescriptor<Project>())) ?? []
-        return projects.first { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }?.colorHex
+        if colorCache == nil {
+            let projects = (try? context.fetch(FetchDescriptor<Project>())) ?? []
+            colorCache = Dictionary(projects.map { ($0.name.lowercased(), $0.colorHex) }, uniquingKeysWith: { a, _ in a })
+        }
+        return colorCache?[name.trimmingCharacters(in: .whitespaces).lowercased()]
     }
 
-    /// Tracked time on `day`, including the running block.
+    /// Reported time on `day` (rounded per Settings), including the running block.
     func total(on day: Date) -> TimeInterval {
-        let descriptor = FetchDescriptor<Entry>(predicate: Entry.starting(in: Format.dayInterval(day)))
-        return ((try? context.fetch(descriptor)) ?? [])
-            .filter { !($0.activity?.project?.isArchived ?? false) }
-            .reduce(0) { $0 + $1.duration(asOf: now) }
+        Totals.sum(entries(in: Format.dayInterval(day)), now: now, step: settings.roundingStep)
     }
 
     /// The end of the latest completed block that ends at or before `date`.
@@ -406,6 +681,11 @@ final class TrackingEngine: TrackingStore {
                                                 sortBy: [SortDescriptor(\.start, order: .reverse)])
         descriptor.fetchLimit = 20
         return ((try? context.fetch(descriptor)) ?? []).compactMap(\.end).filter { $0 <= date }.max()
+    }
+
+    /// When the last finished block of `day` ends.
+    func latestEnd(on day: Date) -> Date? {
+        entries(in: Format.dayInterval(day)).compactMap(\.end).max()
     }
 
     func entries(in interval: DateInterval) -> [Entry] {
@@ -522,6 +802,7 @@ final class TrackingEngine: TrackingStore {
         let descriptor = FetchDescriptor<Entry>(predicate: #Predicate { $0.end == nil },
                                                 sortBy: [SortDescriptor(\.start, order: .reverse)])
         let running = (try? context.fetch(descriptor)) ?? []
+        defer { save() }
         // More than one open block can only come from a crash; close the older ones.
         for (older, newer) in zip(running.dropFirst(), running) { older.end = max(older.start, newer.start) }
 
@@ -541,11 +822,21 @@ final class TrackingEngine: TrackingStore {
                 runningEntry = entry
             }
         } else {
-            var recent = FetchDescriptor<Entry>(sortBy: [SortDescriptor(\.start, order: .reverse)])
-            recent.fetchLimit = 1
-            lastActivityLabel = (try? context.fetch(recent))?.first?.activity?.label
+            lastActivityLabel = latestEntry()?.activity?.label
         }
-        save()
+    }
+
+    private func latestEntry() -> Entry? {
+        var recent = FetchDescriptor<Entry>(sortBy: [SortDescriptor(\.start, order: .reverse)])
+        recent.fetchLimit = 1
+        return (try? context.fetch(recent))?.first
+    }
+
+    private func findActivity(_ label: String) -> Activity? {
+        let (p, a) = EntryParser.splitLabel(label)
+        let projects = (try? context.fetch(FetchDescriptor<Project>())) ?? []
+        return projects.first { $0.name.localizedCaseInsensitiveCompare(p) == .orderedSame }?
+            .activities.first { $0.name.localizedCaseInsensitiveCompare(a) == .orderedSame }
     }
 
     private func nextWorkStart(after date: Date) -> Date {
@@ -587,5 +878,24 @@ final class TrackingEngine: TrackingStore {
         return note
     }
 
-    private func save() { try? context.save() }
+    /// Runs a real-time tracking change and saves it. It is not part of the undo history.
+    private func untracked(_ body: () -> Void) {
+        body()
+        save()
+    }
+
+    private func save() {
+        suggestionCache = nil
+        colorCache = nil
+        do {
+            try context.save()
+            saveError = nil
+        } catch {
+            saveError = error.localizedDescription
+            Self.log.error("Save failed: \(error.localizedDescription, privacy: .public)")
+        }
+        revision += 1
+    }
+
+    private static let log = Logger(subsystem: "com.timelet.app", category: "store")
 }

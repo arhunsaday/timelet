@@ -3,12 +3,14 @@ import Foundation
 /// Natural-language duration and time parsing for manual entries and check-ins.
 /// Durations: `45m`, `1h30`, `1h30m`, `1h`, `1.5h`, `2h 10m`, `90 min`, or a bare `90` (minutes).
 /// Times of day: `9`, `9:30`, `09h30`, `14h`, `2pm`, `2:30 pm`.
-/// Ranges: `9-10:30`, `9:00 – 10:30`, `14h-15h30`, `2pm to 3pm`.
+/// Ranges: `9-10:30`, `9:00 – 10:30`, `14h-15h30`, `2pm to 3pm`, `de 14h à 15h30`.
 enum DurationParser {
     /// Duration in seconds, or `nil` if nothing parseable was found.
     static func seconds(from input: String) -> TimeInterval? {
         var s = input.lowercased()
             .replacingOccurrences(of: ",", with: ".")
+            .replacingOccurrences(of: "heures", with: "h")
+            .replacingOccurrences(of: "heure", with: "h")
             .replacingOccurrences(of: "hours", with: "h")
             .replacingOccurrences(of: "hour", with: "h")
             .replacingOccurrences(of: "hrs", with: "h")
@@ -71,13 +73,14 @@ enum DurationParser {
     /// A time range as minutes from midnight. A range crossing midnight (`23:00-1:00`)
     /// comes back with `end` past 24h.
     static func timeRange(from input: String) -> (start: Int, end: Int)? {
-        let s = input.lowercased()
+        var s = input.lowercased().trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("de ") { s.removeFirst(3) }
         let parts = s.components(separatedBy: CharacterSet(charactersIn: "-–—"))
             .map { $0.trimmingCharacters(in: .whitespaces) }
         let pair: [String]
         if parts.count == 2 {
             pair = parts
-        } else if let to = s.range(of: " to ") {
+        } else if let to = s.range(of: " to ") ?? s.range(of: " à ") {
             pair = [String(s[..<to.lowerBound]), String(s[to.upperBound...])]
         } else {
             return nil

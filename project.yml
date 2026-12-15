@@ -30,6 +30,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.timelet.app
         PRODUCT_NAME: Timelet
         GENERATE_INFOPLIST_FILE: YES
+        # Merged into the generated Info.plist: the timelet:// URL scheme.
+        INFOPLIST_FILE: Timelet/Info.plist
+        TIMELET_URL_SCHEME: timelet
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         COMBINE_HIDPI_IMAGES: YES
@@ -39,6 +42,15 @@ targets:
         INFOPLIST_KEY_LSUIElement: NO
         INFOPLIST_KEY_NSHumanReadableCopyright: "Timelet"
         INFOPLIST_KEY_CFBundleDisplayName: Timelet
+        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Timelet suggests the meeting you're in and offers to log meetings in untracked time."
+        CODE_SIGN_ENTITLEMENTS: Timelet/Timelet.entitlements
+      # Debug builds get their own identity, so their settings, crash-recovery heartbeat and
+      # data folder never mix with the installed app's.
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.timelet.app.debug
+          TIMELET_URL_SCHEME: timelet-debug
+          INFOPLIST_KEY_CFBundleDisplayName: Timelet Debug
 
   TimeletTests:
     type: bundle.unit-test

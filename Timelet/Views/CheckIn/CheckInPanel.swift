@@ -16,6 +16,9 @@ enum CheckInMode {
 struct CheckInPanel: View {
     let engine: TrackingEngine
     let pomodoro: Pomodoro?
+    let suggester: ContextSuggester?
+    /// Where the person was when the check-in opened.
+    let context: WorkContext
     let mode: CheckInMode
     let onDone: () -> Void
 
@@ -24,13 +27,18 @@ struct CheckInPanel: View {
     @State private var showsNote = false
     @State private var selection: Int?
     @State private var all: [TaskSuggestion] = []
+    /// The meeting under way when the check-in opened.
+    @State private var event: CalendarEvent?
     @FocusState private var focus: Field?
 
     private enum Field { case task, note }
 
-    init(engine: TrackingEngine, pomodoro: Pomodoro?, mode: CheckInMode, onDone: @escaping () -> Void) {
+    init(engine: TrackingEngine, pomodoro: Pomodoro?, suggester: ContextSuggester?, context: WorkContext,
+         mode: CheckInMode, onDone: @escaping () -> Void) {
         self.engine = engine
         self.pomodoro = pomodoro
+        self.suggester = suggester
+        self.context = context
         self.mode = mode
         self.onDone = onDone
     }
@@ -53,6 +61,7 @@ struct CheckInPanel: View {
         )
         .onAppear {
             all = engine.allSuggestions()
+            if !mode.isAway { event = suggester?.currentEvent(now: engine.now) }
             if !isTracking && !mode.isAway && !suggestions.isEmpty { selection = 0 }
             focus = .task
             DispatchQueue.main.async { focus = .task } // lands after the panel becomes key
@@ -72,17 +81,39 @@ struct CheckInPanel: View {
     /// Recent tasks when the field is empty, ranked matches otherwise. The typed text's own
     /// time modifier ("20m ago") is ignored for matching.
     private var suggestions: [TaskSuggestion] {
-        let query = trimmed.isEmpty ? "" : (parsed.start != nil ? parsed.label : trimmed)
+        if trimmed.isEmpty { return Array(contextual.prefix(5)) }
+        let query = parsed.start != nil ? parsed.label : trimmed
         let ranked = Ranking.rank(all, query: query)
         let exact = ranked.first.map { $0.label.caseInsensitiveCompare(parsed.label) == .orderedSame && !trimmed.isEmpty } ?? false
         return Array(ranked.prefix(exact && ranked.count == 1 ? 0 : 5))
     }
 
+    /// With nothing typed: the meeting under way, then what fits the app in front, then recent.
+    private var contextual: [TaskSuggestion] {
+        guard let suggester, !mode.isAway else { return Ranking.rank(all, query: "") }
+        var list = suggester.order(all, for: context)
+        if let event {
+            let meeting = suggester.suggestion(for: event, among: all, colorHex: engine.projectColorHex(named:))
+            list = [meeting] + list.filter { $0.label != meeting.label }
+        }
+        return list
+    }
+
     /// What ⏎ would do, for the button title, the hint and the field's color dot.
     private enum Intent: Equatable { case keep, start(String), logAway(String) }
 
-    private var chosenLabel: String? {
-        selection.flatMap { suggestions.indices.contains($0) ? suggestions[$0].label : nil }
+    private var chosen: TaskSuggestion? {
+        selection.flatMap { suggestions.indices.contains($0) ? suggestions[$0] : nil }
+    }
+
+    private var chosenLabel: String? { chosen?.label }
+
+    /// A picked meeting starts when the meeting did, unless the current task started later.
+    private var meetingStart: Date? {
+        guard parsed.start == nil, case .calendar(let event)? = chosen?.hint,
+              event.start < engine.now.addingTimeInterval(-60),
+              event.start > (engine.runningEntry?.start ?? .distantPast) else { return nil }
+        return event.start
     }
 
     private var intent: Intent {
@@ -92,6 +123,7 @@ struct CheckInPanel: View {
         if let chosen = chosenLabel {
             if chosen == currentLabel, parsed.start == nil { return .keep }
             // A picked suggestion keeps the typed time modifier: "elec 20m ago" → "Timelet:Electron… since 14:10".
+            if let meetingStart { return .start(chosen + " since " + Format.clock(meetingStart)) }
             return .start(parsed.start != nil ? chosen + " " + timeSuffix : chosen)
         }
         if trimmed.isEmpty { return .keep }
@@ -138,8 +170,8 @@ struct CheckInPanel: View {
 
     private var title: String {
         switch mode {
-        case .regular: "What are you working on?"
-        case .away: "Welcome back"
+        case .regular: String(localized: "What are you working on?")
+        case .away: String(localized: "Welcome back")
         }
     }
 
@@ -203,9 +235,12 @@ struct CheckInPanel: View {
     }
 
     private var placeholder: String {
-        if mode.isAway { return engine.pendingResumeLabel.map { "\($0.asDisplayLabel) — or Lunch, Meeting…" } ?? "Lunch, Meeting:Standup…" }
+        if mode.isAway {
+            return engine.pendingResumeLabel.map { String(localized: "\($0.asDisplayLabel) — or Lunch, Meeting…") }
+                ?? String(localized: "Lunch, Meeting:Standup…")
+        }
         if let current = currentLabel { return current.asDisplayLabel }
-        return "Project: what you're doing"
+        return String(localized: "Project: what you're doing")
     }
 
     @ViewBuilder private var parsedHint: some View {
@@ -219,7 +254,7 @@ struct CheckInPanel: View {
         } else if case .start(let label) = intent, chosenLabel == nil, !mode.isAway {
             let (project, activity) = EntryParser.splitLabel(label)
             let isNewProject = engine.projectColorHex(named: project) == nil
-            (Text("⏎ starts ") + Text("\(project): \(activity)").fontWeight(.semibold)
+            (Text("⏎ starts ") + Text(verbatim: "\(project): \(activity)").fontWeight(.semibold)
              + Text(isNewProject ? " — new project" : "")
              + Text(trimmed.contains(":") ? "" : " · use Project: Activity to file it"))
                 .font(.system(size: 11.5))
@@ -235,7 +270,7 @@ struct CheckInPanel: View {
     @ViewBuilder private var suggestionList: some View {
         if !suggestions.isEmpty {
             VStack(alignment: .leading, spacing: 1) {
-                Text(trimmed.isEmpty ? "RECENT" : "MATCHES")
+                Text(trimmed.isEmpty ? (suggestions.first?.hint != nil ? "SUGGESTED" : "RECENT") : "MATCHES")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(Theme.textQuaternary)
                     .tracking(0.4)
@@ -318,15 +353,15 @@ struct CheckInPanel: View {
 
     private var primaryTitle: String {
         switch intent {
-        case .keep: isTracking ? "Keep going" : "Resume"
-        case .start: isTracking ? "Switch" : "Start"
-        case .logAway: "Log it"
+        case .keep: isTracking ? String(localized: "Keep going") : String(localized: "Resume")
+        case .start: isTracking ? String(localized: "Switch") : String(localized: "Start")
+        case .logAway: String(localized: "Log it")
         }
     }
 
     private var secondaryTitle: String {
-        if mode.isAway { return "Don't log" }
-        return isTracking || engine.isPaused ? "Keep going" : "Not now"
+        if mode.isAway { return String(localized: "Don't log") }
+        return isTracking || engine.isPaused ? String(localized: "Keep going") : String(localized: "Not now")
     }
 
     private var footer: some View {
@@ -378,14 +413,30 @@ struct CheckInPanel: View {
 
     /// Does what ⏎ shows; `focus` also starts a focus session on the resulting task.
     private func primary(focus: Bool = false) {
-        switch intent {
+        let answer = intent
+        switch answer {
         case .keep:
             if let current = currentLabel, !note.isEmpty { engine.track(current, note: note) } else { engine.continuePrevious() }
         case .start(let label): engine.track(label, note: note)
         case .logAway(let label): engine.logAway(as: label, note: note)
         }
+        learn(from: answer)
         if focus { pomodoro?.start() }
         onDone()
+    }
+
+    /// The answer teaches the context memory what this app, window and meeting mean.
+    private func learn(from answer: Intent) {
+        guard let suggester, !mode.isAway else { return }
+        let label: String? = switch answer {
+        case .keep: engine.currentActivity?.label
+        case .start: engine.currentActivity?.label
+        case .logAway: nil
+        }
+        guard let label else { return }
+        var context = context
+        if let event, event.interval.contains(engine.now) || chosen?.hint == .calendar(event) { context.eventTitle = event.title }
+        suggester.learn(context, label: label)
     }
 
     private func secondary() {
@@ -436,9 +487,25 @@ private struct SuggestionRow: View {
             Text(suggestion.project).foregroundStyle(Theme.textTertiary)
             Text(suggestion.activity).foregroundStyle(Theme.textPrimary).lineLimit(1)
             Spacer(minLength: 6)
-            Text(isCurrent ? "now" : Format.relative(suggestion.lastUsed, now: now))
-                .font(.system(size: 11))
-                .foregroundStyle(isCurrent ? Theme.accent : Theme.textQuaternary)
+            switch suggestion.hint {
+            case .calendar(let event):
+                Label(Format.timeRange(event.start, event.end), systemImage: "calendar")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.accent)
+                    .help("In your calendar: \(event.title)")
+            case .context(let app):
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.accent)
+                    .help(app.isEmpty ? "Fits what you're doing" : "What you usually do in \(app)")
+                Text(isCurrent ? String(localized: "now") : Format.relative(suggestion.lastUsed, now: now))
+                    .font(.system(size: 11))
+                    .foregroundStyle(isCurrent ? Theme.accent : Theme.textQuaternary)
+            case nil:
+                Text(isCurrent ? String(localized: "now") : Format.relative(suggestion.lastUsed, now: now))
+                    .font(.system(size: 11))
+                    .foregroundStyle(isCurrent ? Theme.accent : Theme.textQuaternary)
+            }
             Text("⌘\(index + 1)")
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(Theme.textQuaternary)

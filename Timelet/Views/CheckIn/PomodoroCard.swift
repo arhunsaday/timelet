@@ -29,18 +29,20 @@ struct PomodoroCard: View {
     private var title: String {
         switch event {
         case .focusEnded(let next):
-            "Focus done · \(pomodoro.minutes(for: next))-minute \(next == .longBreak ? "long break" : "break")"
+            next == .longBreak
+                ? String(localized: "Focus done · \(pomodoro.minutes(for: next))-minute long break")
+                : String(localized: "Focus done · \(pomodoro.minutes(for: next))-minute break")
         case .breakEnded:
-            "Back to \(engine.currentActivity?.label.asDisplayLabel ?? "work")"
+            engine.currentActivity.map { String(localized: "Back to \($0.label.asDisplayLabel)") } ?? String(localized: "Back to work")
         }
     }
 
     private var subtitle: String {
         switch event {
         case .focusEnded:
-            "Session \(pomodoro.completed) finished · tracking is paused"
+            String(localized: "Session \(pomodoro.completed) finished · tracking is paused")
         case .breakEnded:
-            "\(pomodoro.minutes(for: .focus)) minutes of focus · tracking resumed"
+            String(localized: "\(pomodoro.minutes(for: .focus)) minutes of focus · tracking resumed")
         }
     }
 }

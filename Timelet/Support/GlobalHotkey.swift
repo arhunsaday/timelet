@@ -43,12 +43,12 @@ struct KeyCombo: Codable, Equatable, Hashable {
     var conflictWarning: String? {
         let cmdShift = UInt32(cmdKey | shiftKey)
         switch (keyCode, modifiers) {
-        case (UInt32(kVK_ANSI_T), cmdShift): return "⌘⇧T reopens closed tabs in browsers."
-        case (UInt32(kVK_Space), UInt32(cmdKey)): return "⌘Space opens Spotlight."
-        case (UInt32(kVK_Tab), UInt32(cmdKey)): return "⌘Tab switches apps."
+        case (UInt32(kVK_ANSI_T), cmdShift): return String(localized: "⌘⇧T reopens closed tabs in browsers.")
+        case (UInt32(kVK_Space), UInt32(cmdKey)): return String(localized: "⌘Space opens Spotlight.")
+        case (UInt32(kVK_Tab), UInt32(cmdKey)): return String(localized: "⌘Tab switches apps.")
         case (UInt32(kVK_ANSI_Q), UInt32(cmdKey)), (UInt32(kVK_ANSI_W), UInt32(cmdKey)),
              (UInt32(kVK_ANSI_C), UInt32(cmdKey)), (UInt32(kVK_ANSI_V), UInt32(cmdKey)):
-            return "This is a standard editing shortcut in every app."
+            return String(localized: "This is a standard editing shortcut in every app.")
         default: return nil
         }
     }
@@ -61,7 +61,7 @@ struct KeyCombo: Codable, Equatable, Hashable {
     ]
 
     private static let specialKeys: [UInt32: String] = [
-        UInt32(kVK_Space): "Space", UInt32(kVK_Return): "↩", UInt32(kVK_Tab): "⇥", UInt32(kVK_Escape): "⎋",
+        UInt32(kVK_Space): String(localized: "Space"), UInt32(kVK_Return): "↩", UInt32(kVK_Tab): "⇥", UInt32(kVK_Escape): "⎋",
         UInt32(kVK_Delete): "⌫", UInt32(kVK_ForwardDelete): "⌦", UInt32(kVK_LeftArrow): "←",
         UInt32(kVK_RightArrow): "→", UInt32(kVK_UpArrow): "↑", UInt32(kVK_DownArrow): "↓",
         UInt32(kVK_Home): "↖", UInt32(kVK_End): "↘", UInt32(kVK_PageUp): "⇞", UInt32(kVK_PageDown): "⇟",

@@ -142,3 +142,77 @@ final class LeadingDayTests: XCTestCase {
         XCTAssertNil(EntryParser.leadingDay("2pm to 3pm", now: now))
     }
 }
+
+final class TimelineDragTests: XCTestCase {
+    let nine = Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 28, hour: 9))!
+    func t(_ minutes: Double) -> Date { nine.addingTimeInterval(minutes * 60) }
+
+    func testEdgesSnapToFiveMinutes() {
+        let drag = TimelineDrag(mode: .end, start: t(0), end: t(60), lower: t(-30), upper: t(120))
+        XCTAssertEqual(drag.proposal(delta: 7 * 60).end, t(65))
+        XCTAssertEqual(drag.proposal(delta: 8 * 60).end, t(70))
+        XCTAssertEqual(drag.proposal(delta: 0).start, t(0))
+    }
+
+    func testEdgesStopAtNeighboursAndKeepAMinute() {
+        let start = TimelineDrag(mode: .start, start: t(0), end: t(60), lower: t(-12), upper: t(120))
+        XCTAssertEqual(start.proposal(delta: -3600).start, t(-12))
+        XCTAssertEqual(start.proposal(delta: 3 * 3600).start, t(59))
+        let end = TimelineDrag(mode: .end, start: t(0), end: t(60), lower: t(-12), upper: t(83))
+        XCTAssertEqual(end.proposal(delta: 3600).end, t(83))
+        XCTAssertEqual(end.proposal(delta: -3 * 3600).end, t(1))
+    }
+
+    func testMoveKeepsTheLengthInsideTheSlot() {
+        let drag = TimelineDrag(mode: .move, start: t(0), end: t(30), lower: t(-20), upper: t(45))
+        XCTAssertEqual(drag.proposal(delta: 10 * 60), DateInterval(start: t(10), duration: 1800))
+        XCTAssertEqual(drag.proposal(delta: 3600), DateInterval(start: t(15), duration: 1800))
+        XCTAssertEqual(drag.proposal(delta: -3600), DateInterval(start: t(-20), duration: 1800))
+    }
+}
+
+final class LinkAndIntervalTests: XCTestCase {
+    let now = Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 28, hour: 16))!
+
+    func testLinks() {
+        XCTAssertEqual(TimeletURL.parse(URL(string: "timelet://track?task=Client-X:%20Review%20since%2014:00")!), .track("Client-X: Review since 14:00"))
+        XCTAssertEqual(TimeletURL.parse(URL(string: "timelet-debug://pause")!), .pause)
+        XCTAssertEqual(TimeletURL.parse(URL(string: "timelet://add?task=A:%20b&when=9-10")!), .add(task: "A: b", when: "9-10"))
+        XCTAssertEqual(TimeletURL.parse(URL(string: "timelet://")!), .open)
+        XCTAssertNil(TimeletURL.parse(URL(string: "timelet://track")!), "a task is required")
+        XCTAssertNil(TimeletURL.parse(URL(string: "timelet://delete-everything")!))
+        XCTAssertNil(TimeletURL.parse(URL(string: "https://track?task=x")!))
+    }
+
+    func testAddIntervals() {
+        let day = Calendar.current.startOfDay(for: now)
+        func parse(_ text: String) -> DateInterval? {
+            AddEntryInterval.parse(text, day: now, now: now, endToday: now, startOn: { $0.addingTimeInterval(9 * 3600) })
+        }
+        XCTAssertEqual(parse("9-10:30"), DateInterval(start: day.addingTimeInterval(9 * 3600), end: day.addingTimeInterval(10.5 * 3600)))
+        XCTAssertEqual(parse("45m"), DateInterval(start: now.addingTimeInterval(-2700), end: now))
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: day)!
+        XCTAssertEqual(parse("yesterday 1h"), DateInterval(start: yesterday.addingTimeInterval(9 * 3600), duration: 3600))
+        XCTAssertNil(parse("soon"))
+    }
+
+    func testFrenchWords() {
+        let day = Calendar.current.startOfDay(for: now)
+        func parse(_ text: String) -> DateInterval? {
+            AddEntryInterval.parse(text, day: now, now: now, endToday: now, startOn: { $0.addingTimeInterval(9 * 3600) })
+        }
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: day)!
+        XCTAssertEqual(parse("hier de 14h à 15h30"), DateInterval(start: yesterday.addingTimeInterval(14 * 3600), end: yesterday.addingTimeInterval(15.5 * 3600)))
+        XCTAssertEqual(parse("aujourd’hui 2 heures"), DateInterval(start: now.addingTimeInterval(-7200), end: now))
+        // 2026-10-28 is a Wednesday: "lun." is the 26th.
+        XCTAssertEqual(parse("lun. 9h-10h")?.start, day.addingTimeInterval(-2 * 86400 + 9 * 3600))
+        XCTAssertEqual(parse("mer 1h")?.start, now.addingTimeInterval(-3600))
+
+        let ago = EntryParser.checkIn("Client-X : Correctif il y a 20 min", now: now)
+        XCTAssertEqual(ago.label, "Client-X:Correctif")
+        XCTAssertEqual(ago.start, now.addingTimeInterval(-1200))
+        XCTAssertEqual(EntryParser.checkIn("Réunion depuis 14h30", now: now).start, now.addingTimeInterval(-5400))
+        XCTAssertEqual(EntryParser.checkIn("Réunion depuis 9h", now: now).start, now.addingTimeInterval(-7 * 3600))
+        XCTAssertEqual(EntryParser.checkIn("Il y a un bug", now: now).activity, "Il y a un bug")
+    }
+}

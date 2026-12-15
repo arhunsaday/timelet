@@ -13,6 +13,7 @@ final class CheckInController {
     @ObservationIgnored private var nudgeTimeout: Task<Void, Never>?
     @ObservationIgnored private weak var engine: TrackingEngine?
     @ObservationIgnored private var settings: AppSettings?
+    @ObservationIgnored private var suggester: ContextSuggester?
     @ObservationIgnored weak var pomodoro: Pomodoro?
 
     private(set) var isPresented = false
@@ -21,9 +22,16 @@ final class CheckInController {
     /// How long the reminder card stays before it quietly counts as "keep going".
     static let nudgeLifetime: TimeInterval = 90
 
-    func configure(engine: TrackingEngine, settings: AppSettings) {
+    func configure(engine: TrackingEngine, settings: AppSettings, suggester: ContextSuggester) {
         self.engine = engine
         self.settings = settings
+        self.suggester = suggester
+    }
+
+    /// The context of the app in front right now (before Timelet comes forward).
+    private func captureContext() -> WorkContext {
+        let front = isPresented ? previousApp : NSWorkspace.shared.frontmostApplication
+        return suggester?.capture(front) ?? WorkContext()
     }
 
     /// Scheduled check-in: a gentle card or the full panel, per Settings.
@@ -48,6 +56,8 @@ final class CheckInController {
         show(CheckInPanel(
             engine: engine,
             pomodoro: pomodoro,
+            suggester: suggester,
+            context: captureContext(),
             mode: .regular,
             onDone: { [weak self] in self?.dismiss() }
         ))
@@ -60,6 +70,8 @@ final class CheckInController {
         show(CheckInPanel(
             engine: engine,
             pomodoro: nil,
+            suggester: suggester,
+            context: WorkContext(),
             mode: .away(seconds: seconds),
             onDone: { [weak self] in self?.dismiss() }
         ))

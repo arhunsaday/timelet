@@ -12,9 +12,9 @@ enum Format {
         let h = total / 3600
         let m = (total % 3600) / 60
         if h > 0 {
-            return m > 0 ? "\(h)h \(m)m" : "\(h)h"
+            return m > 0 ? String(localized: "\(h)h \(m)m") : String(localized: "\(h)h")
         }
-        return "\(m)m"
+        return String(localized: "\(m)m")
     }
 
     /// Compact `h:mm` form used in the sidebar: `3:55`, `1:30`, `0:40`.
@@ -44,12 +44,12 @@ enum Format {
     /// `just now`, `12m ago`, `3h ago`, `yesterday`, `4d ago`, `Mar 2`.
     static func relative(_ date: Date, now: Date) -> String {
         let s = now.timeIntervalSince(date)
-        if s < 60 { return "just now" }
-        if s < 3600 { return "\(Int(s / 60))m ago" }
+        if s < 60 { return String(localized: "just now") }
+        if s < 3600 { return String(localized: "\(Int(s / 60))m ago") }
         let cal = Calendar.current
-        if cal.isDate(date, inSameDayAs: now) { return "\(Int(s / 3600))h ago" }
-        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(date, inSameDayAs: y) { return "yesterday" }
-        if s < 7 * 86400 { return "\(Int(ceil(s / 86400)))d ago" }
+        if cal.isDate(date, inSameDayAs: now) { return String(localized: "\(Int(s / 3600))h ago") }
+        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(date, inSameDayAs: y) { return String(localized: "yesterday") }
+        if s < 7 * 86400 { return String(localized: "\(Int(ceil(s / 86400)))d ago") }
         return monthDay(date)
     }
 
@@ -62,15 +62,15 @@ enum Format {
         return f
     }()
 
-    private static let longDateFormatter = formatter("EEEE, MMMM d")
+    private static let longDateFormatter = formatter("EEEEMMMMd")
     private static let weekdayFormatter = formatter("EEEE")
     private static let weekdayShortFormatter = formatter("EEE")
-    private static let monthDayFormatter = formatter("MMM d")
-    private static let monthYearFormatter = formatter("MMMM yyyy")
+    private static let monthDayFormatter = formatter("MMMd")
+    private static let monthYearFormatter = formatter("MMMMyyyy")
 
-    private static func formatter(_ format: String) -> DateFormatter {
+    private static func formatter(_ template: String) -> DateFormatter {
         let f = DateFormatter()
-        f.dateFormat = format
+        f.setLocalizedDateFormatFromTemplate(template)
         return f
     }
 
@@ -99,9 +99,9 @@ enum Format {
     /// `Today` / `Yesterday` / `Tomorrow` / weekday name.
     static func dayTitle(_ date: Date, now: Date) -> String {
         let cal = Calendar.current
-        if cal.isDate(date, inSameDayAs: now) { return "Today" }
-        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(date, inSameDayAs: y) { return "Yesterday" }
-        if let t = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(date, inSameDayAs: t) { return "Tomorrow" }
+        if cal.isDate(date, inSameDayAs: now) { return String(localized: "Today") }
+        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(date, inSameDayAs: y) { return String(localized: "Yesterday") }
+        if let t = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(date, inSameDayAs: t) { return String(localized: "Tomorrow") }
         return weekdayFormatter.string(from: date)
     }
 
@@ -118,10 +118,10 @@ enum Format {
     /// `This Week` / `Last Week` / `Week of Jul 14`.
     static func weekTitle(_ date: Date, now: Date) -> String {
         let cal = Calendar.current
-        if let cur = cal.dateInterval(of: .weekOfYear, for: now), cur.contains(date) { return "This Week" }
+        if let cur = cal.dateInterval(of: .weekOfYear, for: now), cur.contains(date) { return String(localized: "This Week") }
         if let last = cal.date(byAdding: .weekOfYear, value: -1, to: now),
-           let li = cal.dateInterval(of: .weekOfYear, for: last), li.contains(date) { return "Last Week" }
-        return "Week of \(monthDay(weekInterval(date).start))"
+           let li = cal.dateInterval(of: .weekOfYear, for: last), li.contains(date) { return String(localized: "Last Week") }
+        return String(localized: "Week of \(monthDay(weekInterval(date).start))")
     }
 
     /// `Jul 21 – Jul 27`

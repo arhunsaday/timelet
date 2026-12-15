@@ -87,25 +87,11 @@ struct AddEntryView: View {
     private var dayInWhen: (day: Date, rest: String)? { EntryParser.leadingDay(when, now: engine.now) }
 
     private var interval: DateInterval? {
-        let cal = Calendar.current
-        let day = dayInWhen?.day ?? self.day
-        let when = dayInWhen?.rest ?? self.when
-        let dayStart = cal.startOfDay(for: day)
-        if let range = DurationParser.timeRange(from: when) {
-            let s = dayStart.addingTimeInterval(TimeInterval(range.start * 60))
-            let e = dayStart.addingTimeInterval(TimeInterval(range.end * 60))
-            return DateInterval(start: s, end: e)
-        }
-        guard let seconds = DurationParser.seconds(from: when) else { return nil }
-        if cal.isDateInToday(day) {
-            // Today: it just ended (or ends where the gap that opened this sheet ends).
-            let end = request.end ?? engine.runningEntry?.start ?? engine.now
-            return DateInterval(start: end.addingTimeInterval(-seconds), end: end)
-        }
-        // Another day: right after the last block that day, or at the start of work.
-        let blocks = engine.entries(in: DateInterval(start: dayStart, duration: 86400))
-        let start = request.start ?? blocks.compactMap(\.end).max() ?? dayStart.addingTimeInterval(9 * 3600)
-        return DateInterval(start: start, duration: seconds)
+        // Today a duration just ended (or ends where the gap that opened this sheet ends); another
+        // day it starts right after that day's last block, or at 9:00.
+        AddEntryInterval.parse(when, day: day, now: engine.now,
+                               endToday: request.end ?? engine.runningEntry?.start ?? engine.now,
+                               startOn: { request.start ?? engine.latestEnd(on: $0) ?? $0.addingTimeInterval(9 * 3600) })
     }
 
     private var overlap: Entry? {
@@ -143,7 +129,7 @@ struct AddEntryView: View {
         !text.trimmingCharacters(in: .whitespaces).isEmpty && (interval?.duration ?? 0) > 0
     }
 
-    private func labeled(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+    private func labeled(_ title: LocalizedStringKey, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
@@ -161,7 +147,7 @@ struct AddEntryView: View {
         guard let i = interval, canSave else { return }
         engine.addEntry(text: text, start: i.start, end: i.end, note: note)
         guard next else { dismiss(); return }
-        lastAdded = "Added \(EntryParser.splitLabel(text).project): \(EntryParser.splitLabel(text).activity) · \(Format.timeRange(i.start, i.end))"
+        lastAdded = String(localized: "Added \(EntryParser.splitLabel(text).project): \(EntryParser.splitLabel(text).activity) · \(Format.timeRange(i.start, i.end))")
         text = ""
         note = ""
         day = i.start

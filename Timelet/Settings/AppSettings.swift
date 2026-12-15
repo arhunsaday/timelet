@@ -6,9 +6,9 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .light: "Light"
-        case .dark: "Dark"
-        case .auto: "Auto"
+        case .light: String(localized: "Light")
+        case .dark: String(localized: "Dark")
+        case .auto: String(localized: "Auto")
         }
     }
     var colorScheme: ColorScheme? {
@@ -29,14 +29,14 @@ enum CheckInStyle: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .gentle: "Gentle reminder"
-        case .focused: "Ask right away"
+        case .gentle: String(localized: "Gentle reminder")
+        case .focused: String(localized: "Ask right away")
         }
     }
     var help: String {
         switch self {
-        case .gentle: "A small card in the corner. It never steals your typing; ignoring it keeps the current task."
-        case .focused: "The check-in opens in the middle of the screen, ready to type."
+        case .gentle: String(localized: "A small card in the corner. It never steals your typing; ignoring it keeps the current task.")
+        case .focused: String(localized: "The check-in opens in the middle of the screen, ready to type.")
         }
     }
 }
@@ -47,10 +47,10 @@ enum MenuBarDisplay: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .timer: "Timer"
-        case .taskAndTimer: "Task and timer"
-        case .todayTotal: "Today's total"
-        case .iconOnly: "Icon only"
+        case .timer: String(localized: "Timer")
+        case .taskAndTimer: String(localized: "Task and timer")
+        case .todayTotal: String(localized: "Today's total")
+        case .iconOnly: String(localized: "Icon only")
         }
     }
 }
@@ -68,12 +68,9 @@ final class AppSettings {
     }
     /// Durations in totals and exports are rounded to this many minutes (0 == off). Stored
     /// start/end times are never changed, so rounding can be switched off losslessly.
-    var roundToMinutes: Int {
-        didSet {
-            d.set(roundToMinutes, forKey: Key.roundTo)
-            Entry.reportingStep = TimeInterval(roundToMinutes * 60)
-        }
-    }
+    var roundToMinutes: Int { didSet { d.set(roundToMinutes, forKey: Key.roundTo) } }
+    /// `roundToMinutes` in seconds, for `Totals`.
+    var roundingStep: TimeInterval { TimeInterval(roundToMinutes * 60) }
     var workHoursOnly: Bool { didSet { d.set(workHoursOnly, forKey: Key.workHoursOnly) } }
     var workStartMinutes: Int { didSet { d.set(workStartMinutes, forKey: Key.workStart) } } // from midnight
     var workEndMinutes: Int { didSet { d.set(workEndMinutes, forKey: Key.workEnd) } }
@@ -82,6 +79,14 @@ final class AppSettings {
     var idleDetectionEnabled: Bool { didSet { d.set(idleDetectionEnabled, forKey: Key.idleEnabled) } }
     var idleThresholdMinutes: Int { didSet { d.set(idleThresholdMinutes, forKey: Key.idleThreshold) } }
     var checkInStyle: CheckInStyle { didSet { d.set(checkInStyle.rawValue, forKey: Key.checkInStyle) } }
+
+    // Suggestions
+    /// Put first the tasks usually done in the app in front.
+    var contextFromApps: Bool { didSet { d.set(contextFromApps, forKey: Key.contextFromApps) } }
+    /// Also learn from the window title (needs Accessibility).
+    var contextFromWindowTitles: Bool { didSet { d.set(contextFromWindowTitles, forKey: Key.contextFromWindowTitles) } }
+    /// Suggest the meeting under way, and meetings to fill gaps (needs Calendars).
+    var calendarSuggestions: Bool { didSet { d.set(calendarSuggestions, forKey: Key.calendarSuggestions) } }
 
     // Focus sessions (Pomodoro)
     var pomodoroFocusMinutes: Int { didSet { d.set(pomodoroFocusMinutes, forKey: Key.pomodoroFocus) } }
@@ -143,6 +148,9 @@ final class AppSettings {
         idleDetectionEnabled = d.object(forKey: Key.idleEnabled) as? Bool ?? true
         idleThresholdMinutes = d.object(forKey: Key.idleThreshold) as? Int ?? 5
         checkInStyle = CheckInStyle(rawValue: d.string(forKey: Key.checkInStyle) ?? "") ?? .gentle
+        contextFromApps = d.object(forKey: Key.contextFromApps) as? Bool ?? true
+        contextFromWindowTitles = d.object(forKey: Key.contextFromWindowTitles) as? Bool ?? false
+        calendarSuggestions = d.object(forKey: Key.calendarSuggestions) as? Bool ?? false
         pomodoroFocusMinutes = d.object(forKey: Key.pomodoroFocus) as? Int ?? 25
         pomodoroShortBreakMinutes = d.object(forKey: Key.pomodoroShortBreak) as? Int ?? 5
         pomodoroLongBreakMinutes = d.object(forKey: Key.pomodoroLongBreak) as? Int ?? 15
@@ -154,7 +162,6 @@ final class AppSettings {
         appearance = AppearanceMode(rawValue: d.string(forKey: Key.appearance) ?? "") ?? .auto
         showDockIcon = d.object(forKey: Key.showDockIcon) as? Bool ?? true
         menuBarDisplay = MenuBarDisplay(rawValue: d.string(forKey: Key.menuBarDisplay) ?? "") ?? .timer
-        Entry.reportingStep = TimeInterval(roundToMinutes * 60)
     }
 
     func isWorkTime(_ date: Date, calendar: Calendar = .current) -> Bool {
@@ -185,6 +192,9 @@ final class AppSettings {
         static let idleEnabled = "idleDetectionEnabled"
         static let idleThreshold = "idleThresholdMinutes"
         static let checkInStyle = "checkInStyle"
+        static let contextFromApps = "contextFromApps"
+        static let contextFromWindowTitles = "contextFromWindowTitles"
+        static let calendarSuggestions = "calendarSuggestions"
         static let pomodoroFocus = "pomodoroFocusMinutes"
         static let pomodoroShortBreak = "pomodoroShortBreakMinutes"
         static let pomodoroLongBreak = "pomodoroLongBreakMinutes"

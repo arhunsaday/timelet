@@ -6,6 +6,8 @@ import Foundation
 ///     Timelet: Electron refactor 20m ago
 ///     Client-X: Auth bugfix since 14:30
 ///     Standup @9:15
+///     Client-X : Correctif il y a 20 min
+///     Client-X : Correctif depuis 14h30
 struct ParsedCheckIn: Equatable {
     var project: String
     var activity: String
@@ -35,14 +37,15 @@ enum EntryParser {
         var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var start: Date?
 
-        // "… 20m ago", "… 1h 15m ago", "… 90 min ago"
-        if let m = body.firstMatch(#"^(.*?)\s+((?:\d+(?:[.,]\d+)?\s*(?:h|hr|hrs|hours?|m|min|mins|minutes?)\s*)+)ago$"#),
+        let amount = #"((?:\d+(?:[.,]\d+)?\s*(?:h|hr|hrs|hours?|heures?|m|min|mins|minutes?)\s*)+)"#
+        // "… 20m ago", "… 1h 15m ago", "… 90 min ago", "… il y a 20 min"
+        if let m = body.firstMatch(#"^(.*?)\s+"# + amount + #"ago$"#) ?? body.firstMatch(#"^(.*?)\s+il y a\s+"# + amount + "$"),
            let seconds = DurationParser.seconds(from: m[1]) {
             body = m[0]
             start = now.addingTimeInterval(-seconds)
         }
-        // "… since 14:30", "… from 9", "… @ 9:15", "… started at 2pm"
-        else if let m = body.firstMatch(#"^(.*?)\s*(?:since|from|started at|@)\s*(\d{1,2}(?:[:h.]\d{2})?\s*(?:am|pm)?)$"#),
+        // "… since 14:30", "… from 9", "… @ 9:15", "… started at 2pm", "… depuis 14h30"
+        else if let m = body.firstMatch(#"^(.*?)\s*(?:since|from|started at|depuis|@)\s*(\d{1,2}(?:[:h.]\d{2})?\s*(?:am|pm|h)?)$"#),
                 let minutes = DurationParser.timeOfDay(from: m[1]) {
             body = m[0]
             start = calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: now)
@@ -53,19 +56,22 @@ enum EntryParser {
         return ParsedCheckIn(project: project, activity: activity, start: start)
     }
 
-    /// A leading day in an "Add time" line: `yesterday 9-10`, `mon 2pm to 3pm`, `today 45m`.
+    /// A leading day in an "Add time" line: `yesterday 9-10`, `mon 2pm to 3pm`, `today 45m`,
+    /// `hier 9h-10h`, `lun. 14h à 15h`.
     /// A weekday means its latest occurrence up to today. Returns the day and the rest.
     static func leadingDay(_ text: String, now: Date, calendar: Calendar = .current) -> (day: Date, rest: String)? {
-        guard let m = text.trimmingCharacters(in: .whitespaces).firstMatch(#"^([a-z]+)\.?(?:\s+(.*))?$"#) else { return nil }
-        let word = m[0].lowercased()
+        guard let m = text.trimmingCharacters(in: .whitespaces).firstMatch(#"^([a-z'’]+)\.?(?:\s+(.*))?$"#) else { return nil }
+        let word = m[0].lowercased().replacingOccurrences(of: "’", with: "'")
         let rest = m[1].trimmingCharacters(in: .whitespaces)
         let today = calendar.startOfDay(for: now)
         switch word {
-        case "today": return (today, rest)
-        case "yesterday": return calendar.date(byAdding: .day, value: -1, to: today).map { ($0, rest) }
+        case "today", "aujourd'hui": return (today, rest)
+        case "yesterday", "hier": return calendar.date(byAdding: .day, value: -1, to: today).map { ($0, rest) }
         default:
-            let names = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-            guard word.count >= 3, let index = names.firstIndex(where: { $0.hasPrefix(word) }) else { return nil }
+            let names = [["sunday", "dimanche"], ["monday", "lundi"], ["tuesday", "mardi"], ["wednesday", "mercredi"],
+                         ["thursday", "jeudi"], ["friday", "vendredi"], ["saturday", "samedi"]]
+            guard word.count >= 3,
+                  let index = names.firstIndex(where: { $0.contains { $0.hasPrefix(word) } }) else { return nil }
             let back = (calendar.component(.weekday, from: today) - (index + 1) + 7) % 7
             return calendar.date(byAdding: .day, value: -back, to: today).map { ($0, rest) }
         }

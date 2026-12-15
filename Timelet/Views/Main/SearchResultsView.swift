@@ -4,6 +4,7 @@ import SwiftUI
 struct SearchResultsView: View {
     let query: String
     @Environment(TrackingEngine.self) private var engine
+    @Environment(AppSettings.self) private var settings
     @State private var results: [Entry] = []
     @State private var editing: Entry?
 
@@ -21,7 +22,7 @@ struct SearchResultsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    SearchResultsContent(entries: results, now: engine.now, onSelect: { editing = $0 })
+                    SearchResultsContent(entries: results, now: engine.now, step: settings.roundingStep, onSelect: { editing = $0 })
                         .padding(.horizontal, 20)
                         .padding(.vertical, 18)
                 }
@@ -32,9 +33,7 @@ struct SearchResultsView: View {
         .overlay(alignment: .bottom) { UndoBanner() }
         .sheet(item: $editing) { EntryEditorView(entry: $0) }
         .task(id: query) { refresh() }
-        .onChange(of: engine.runningEntry?.persistentModelID) { refresh() }
-        .onChange(of: editing) { if editing == nil { refresh() } }
-        .onChange(of: engine.recentlyDeleted) { refresh() }
+        .onChange(of: engine.revision) { refresh() }
     }
 
     private func refresh() { results = engine.search(query) }
@@ -43,12 +42,13 @@ struct SearchResultsView: View {
 struct SearchResultsContent: View {
     let entries: [Entry]
     let now: Date
+    let step: TimeInterval
     var onSelect: (Entry) -> Void = { _ in }
 
     var body: some View {
         let cal = Calendar.current
         let days = Dictionary(grouping: entries) { cal.startOfDay(for: $0.start) }.sorted { $0.key > $1.key }
-        let total = entries.reduce(0) { $0 + $1.duration(asOf: now) }
+        let total = Totals.sum(entries, now: now, step: step)
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 Text(Format.duration(total))
@@ -56,7 +56,7 @@ struct SearchResultsContent: View {
                     .foregroundStyle(Theme.textPrimary)
                     .monospacedDigit()
                     .tracking(-0.5)
-                Text("in \(entries.count) \(entries.count == 1 ? "block" : "blocks")")
+                Text("in \(entries.count) blocks")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textTertiary)
             }
@@ -72,7 +72,7 @@ struct SearchResultsContent: View {
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.textTertiary)
                         Spacer()
-                        Text(Format.duration(rows.reduce(0) { $0 + $1.duration(asOf: now) }))
+                        Text(Format.duration(Totals.sum(rows, now: now, step: step)))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.textTertiary)
                             .monospacedDigit()
@@ -102,7 +102,7 @@ private struct SearchRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 10) {
                 ColorSwatch(hex: entry.activity?.project?.colorHex ?? Theme.palette[0], size: 9)
-                Text(entry.isRunning ? "\(Format.clock(entry.start)) – now" : Format.timeRange(entry.start, entry.end ?? now))
+                Text(entry.isRunning ? String(localized: "\(Format.clock(entry.start)) – now") : Format.timeRange(entry.start, entry.end ?? now))
                     .font(.system(size: 12.5))
                     .foregroundStyle(Theme.textTertiary)
                     .monospacedDigit()

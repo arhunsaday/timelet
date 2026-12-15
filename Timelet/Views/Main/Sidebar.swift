@@ -11,6 +11,7 @@ enum SidebarItem: Hashable {
 struct Sidebar: View {
     @Binding var selection: SidebarItem
     @Environment(TrackingEngine.self) private var engine
+    @Environment(AppSettings.self) private var settings
     @Query(sort: \Project.order) private var projects: [Project]
     @Query private var entries: [Entry]
 
@@ -22,7 +23,7 @@ struct Sidebar: View {
     @State private var pendingDelete: Project?
 
     var body: some View {
-        let totals = DaySummary.projectTotals(entries: entries, day: engine.now, now: engine.now)
+        let totals = DaySummary.projectTotals(entries: entries, day: engine.now, now: engine.now, step: settings.roundingStep)
         List(selection: $selection) {
             Label("Today", systemImage: "smallcircle.circle").tag(SidebarItem.today)
             Label("This Week", systemImage: "calendar").tag(SidebarItem.week)

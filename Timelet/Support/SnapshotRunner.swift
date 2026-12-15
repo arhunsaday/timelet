@@ -85,7 +85,7 @@ enum SnapshotRunner {
 
             // 2a — Today content (headline + cards), built from the real store.
             let entries = (try? app.container.mainContext.fetch(FetchDescriptor<Entry>())) ?? []
-            let summary = DaySummary.build(entries: entries, day: app.engine.now, now: app.engine.now)
+            let summary = DaySummary.build(entries: entries, day: app.engine.now, now: app.engine.now, step: app.settings.roundingStep)
             renderApp(
                 DayContent(summary: summary, date: app.engine.now)
                     .padding(.horizontal, 20).padding(.vertical, 18)
@@ -95,7 +95,7 @@ enum SnapshotRunner {
 
             // 2a — sidebar (List can't be rendered; a faithful static stand-in).
             let projects = ((try? app.container.mainContext.fetch(FetchDescriptor<Project>(sortBy: [SortDescriptor(\.order)]))) ?? [])
-            let totals = DaySummary.projectTotals(entries: entries, day: app.engine.now, now: app.engine.now)
+            let totals = DaySummary.projectTotals(entries: entries, day: app.engine.now, now: app.engine.now, step: app.settings.roundingStep)
             renderApp(
                 SidebarSnapshot(projects: projects.map {
                     ($0.name, $0.colorHex, totals[$0.persistentModelID] ?? 0)
@@ -104,7 +104,7 @@ enum SnapshotRunner {
 
             // 2b — check-in panel.
             renderApp(
-                CheckInPanel(engine: app.engine, pomodoro: app.pomodoro, mode: .regular, onDone: {}),
+                CheckInPanel(engine: app.engine, pomodoro: app.pomodoro, suggester: app.suggester, context: WorkContext(), mode: .regular, onDone: {}),
                 app: app, to: dir.appendingPathComponent("2b_checkin.png"))
 
             // 2c — menu-bar popover.
@@ -137,14 +137,24 @@ enum SnapshotRunner {
                             .padding(20).frame(width: 700, alignment: .top).background(Theme.contentBackground),
                           app: app, to: dir.appendingPathComponent("3j_project.png"))
             }
-            let weekModel = WeekModel.build(entries: entries, weekDate: app.engine.now, now: app.engine.now)
+            let weekModel = WeekModel.build(entries: entries, weekDate: app.engine.now, now: app.engine.now, step: app.settings.roundingStep)
             renderApp(WeekContent(model: weekModel, now: app.engine.now)
                         .padding(20).frame(width: 700, alignment: .top).background(Theme.contentBackground),
                       app: app, to: dir.appendingPathComponent("3c_week.png"))
+            UserDefaults.standard.set(WeekContent.Layout.timesheet.rawValue, forKey: "weekLayout")
+            renderApp(WeekContent(model: weekModel, now: app.engine.now)
+                        .padding(20).frame(width: 700, alignment: .top).background(Theme.contentBackground),
+                      app: app, to: dir.appendingPathComponent("3n_timesheet.png"))
+            UserDefaults.standard.removeObject(forKey: "weekLayout")
+            app.ui.reviewDate = app.engine.now
+            renderApp(DayContent(summary: summary, date: app.engine.now)
+                        .padding(20).frame(width: 672, alignment: .top).background(Theme.contentBackground),
+                      app: app, to: dir.appendingPathComponent("3o_review.png"))
+            app.ui.reviewDate = nil
             renderApp(StatisticsContent(period: .week, date: app.engine.now)
                         .frame(width: 700, alignment: .top).background(Theme.contentBackground),
                       app: app, to: dir.appendingPathComponent("3d_stats.png"))
-            renderApp(CheckInPanel(engine: app.engine, pomodoro: app.pomodoro, mode: .away(seconds: 12 * 60), onDone: {}),
+            renderApp(CheckInPanel(engine: app.engine, pomodoro: app.pomodoro, suggester: app.suggester, context: WorkContext(), mode: .away(seconds: 12 * 60), onDone: {}),
                       app: app, to: dir.appendingPathComponent("3e_idle.png"))
 
             renderApp(AddEntryView(request: AddEntryRequest(day: app.engine.now)), app: app, to: dir.appendingPathComponent("3g_add.png"))
@@ -236,6 +246,7 @@ enum SnapshotRunner {
             .environment(app.settings)
             .environment(app.checkIn)
             .environment(app.ui)
+            .environment(app.suggester)
             .modelContainer(app.container)
         let renderer = ImageRenderer(content: wrapped)
         renderer.scale = 2
@@ -283,7 +294,7 @@ private struct SidebarSnapshot: View {
         .background(Color(hex: "F0F0F2"))
     }
 
-    private func navRow(_ title: String, _ symbol: String, selected: Bool) -> some View {
+    private func navRow(_ title: LocalizedStringKey, _ symbol: String, selected: Bool) -> some View {
         HStack(spacing: 9) {
             Image(systemName: symbol)
                 .font(.system(size: 13))

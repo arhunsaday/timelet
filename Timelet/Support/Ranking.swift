@@ -8,6 +8,15 @@ struct TaskSuggestion: Identifiable, Equatable {
     let colorHex: String
     let lastUsed: Date
     let uses: Int
+    /// Why it is suggested, beyond history.
+    var hint: Hint?
+
+    enum Hint: Equatable {
+        /// Usually done in this app or window.
+        case context(String)
+        /// The meeting under way.
+        case calendar(CalendarEvent)
+    }
 
     var label: String { "\(project):\(activity)" }
 }

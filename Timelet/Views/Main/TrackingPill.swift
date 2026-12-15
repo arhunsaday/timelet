@@ -23,7 +23,8 @@ struct TrackingPill: View {
                         .monospacedDigit()
                 }
             }
-            .help("Skip the break and resume \(engine.lastActivityLabel?.asDisplayLabel ?? "the task")")
+            .help(engine.lastActivityLabel.map { String(localized: "Skip the break and resume \($0.asDisplayLabel)") }
+                    ?? String(localized: "Skip the break and resume the task"))
         } else if let activity = engine.currentActivity {
             Button { checkIn.present() } label: {
                 HStack(spacing: 7) {

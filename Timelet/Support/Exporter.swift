@@ -32,7 +32,7 @@ enum Exporter {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.nameFieldStringValue = "timelet-\(Format.monthDay(engine.now).replacingOccurrences(of: " ", with: "-").lowercased()).csv"
-        panel.accessoryView = labeled("Period:", range)
+        panel.accessoryView = labeled(String(localized: "Period:"), range)
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let interval = choices[range.indexOfSelectedItem].1
@@ -47,9 +47,10 @@ enum Exporter {
             return cal.dateInterval(of: c, for: base) ?? DateInterval(start: now, duration: 0)
         }
         return [
-            ("Today", interval(.day)), ("This week", interval(.weekOfYear)), ("Last week", interval(.weekOfYear, offset: -1)),
-            ("This month", interval(.month)), ("Last month", interval(.month, offset: -1)),
-            ("Everything", DateInterval(start: .distantPast, end: .distantFuture)),
+            (String(localized: "Today"), interval(.day)), (String(localized: "This week"), interval(.weekOfYear)),
+            (String(localized: "Last week"), interval(.weekOfYear, offset: -1)),
+            (String(localized: "This month"), interval(.month)), (String(localized: "Last month"), interval(.month, offset: -1)),
+            (String(localized: "Everything"), DateInterval(start: .distantPast, end: .distantFuture)),
         ]
     }
 

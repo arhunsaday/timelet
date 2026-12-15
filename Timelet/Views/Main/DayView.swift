@@ -17,7 +17,7 @@ struct DayView: View {
     }
 
     var body: some View {
-        let summary = DaySummary.build(entries: entries, day: date, now: engine.now)
+        let summary = DaySummary.build(entries: entries, day: date, now: engine.now, step: settings.roundingStep)
 
         Group {
             if summary.isEmpty {
@@ -65,10 +65,14 @@ struct DayContent: View {
     var onSelect: (Entry) -> Void = { _ in }
     @Environment(TrackingEngine.self) private var engine
     @Environment(AppSettings.self) private var settings
+    @Environment(UICoordinator.self) private var ui
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
+            if let review = ui.reviewDate, Calendar.current.isDate(review, inSameDayAs: date) {
+                DayReviewCard(summary: summary, date: date)
+            }
             DayTimeline(summary: summary, date: date, onSelect: onSelect)
             ForEach(fullCards) { ProjectCard(project: $0, onSelect: onSelect) }
             ForEach(Array(compactRows.enumerated()), id: \.offset) { _, pair in
@@ -92,7 +96,7 @@ struct DayContent: View {
                 .foregroundStyle(Theme.textTertiary)
             Spacer()
             if let first = summary.blocks.first, let last = summary.blocks.last {
-                Text("\(Format.clock(first.start)) – \(last.isRunning ? "now" : Format.clock(last.end))")
+                Text("\(Format.clock(first.start)) – \(last.isRunning ? String(localized: "now") : Format.clock(last.end))")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textTertiary)
                     .monospacedDigit()
@@ -118,6 +122,7 @@ struct DayTimeline: View {
     @Environment(TrackingEngine.self) private var engine
     @Environment(AppSettings.self) private var settings
     @Environment(UICoordinator.self) private var ui
+    @Environment(ContextSuggester.self) private var suggester
     @State private var hovered: String?
 
     private var isToday: Bool { Calendar.current.isDate(date, inSameDayAs: engine.now) }
@@ -137,16 +142,15 @@ struct DayTimeline: View {
     }
 
     private var gaps: [DateInterval] {
-        let r = range
-        let workStart = Calendar.current.startOfDay(for: date).addingTimeInterval(TimeInterval(settings.workStartMinutes * 60))
-        let from = max(r.start, min(summary.blocks.first?.start ?? workStart, workStart))
-        let to = isToday ? min(engine.now, r.end) : (summary.blocks.map(\.end).max() ?? r.end)
-        return summary.gaps(from: from, to: to)
+        summary.untracked(day: date, now: engine.now, workStartMinutes: settings.workStartMinutes)
     }
 
-    /// The tasks of the blocks just before and after `gap`.
+    /// Meetings during `gap`, then the tasks of the blocks just before and after it.
     private func neighbours(of gap: DateInterval) -> [String] {
-        [summary.blocks.last { $0.end == gap.start }, summary.blocks.first { $0.start == gap.end }]
+        let meetings = suggester.events(on: date, now: engine.now)
+            .filter { $0.interval.intersects(gap) }
+            .map(suggester.label(for:))
+        return meetings + [summary.blocks.last { $0.end == gap.start }, summary.blocks.first { $0.start == gap.end }]
             .compactMap { $0?.entry.activity?.label }
     }
 
@@ -185,18 +189,11 @@ struct DayTimeline: View {
                             .contextMenu { gapMenu(g) }
                             .help("Untracked \(Format.timeRange(g.start, g.end)) (\(Format.duration(g.duration))) — click to fill, right-click to extend a neighbour")
                     }
-                    ForEach(summary.blocks) { b in
-                        let id = "\(b.id)"
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(Color(hex: b.colorHex).opacity(hovered == id ? 1 : 0.85))
-                            .overlay(alignment: .trailing) {
-                                if b.isRunning { PulsingDot(color: .white, size: 6).padding(.trailing, 4) }
-                            }
-                            .frame(width: max(3, x(b.end) - x(b.start) - 1), height: 26)
-                            .offset(x: x(b.start), y: 3)
-                            .onHover { hovered = $0 ? id : nil }
-                            .onTapGesture { onSelect(b.entry) }
-                            .help("\(b.entry.activity?.label.asDisplayLabel ?? b.name) · \(Format.timeRange(b.start, b.end)) · \(Format.duration(b.total))")
+                    ForEach(Array(summary.blocks.enumerated()), id: \.element.id) { index, b in
+                        TimelineBlock(row: b, range: r, width: geo.size.width,
+                                      lower: index > 0 ? summary.blocks[index - 1].end : r.start,
+                                      upper: index + 1 < summary.blocks.count ? summary.blocks[index + 1].start : (isToday ? engine.now : r.end),
+                                      hovered: $hovered, onSelect: onSelect)
                     }
                     if isToday, engine.now < r.end {
                         Rectangle().fill(Theme.accent).frame(width: 1.5, height: 32).offset(x: x(engine.now))
@@ -221,7 +218,9 @@ struct DayTimeline: View {
             .padding(.horizontal, 12)
 
             if untracked >= 15 * 60 {
-                Text("\(Format.duration(untracked)) untracked\(isToday ? " so far" : "") · click a dashed gap to fill it, right-click to extend a neighbour")
+                Text(isToday
+                     ? "\(Format.duration(untracked)) untracked so far · click a dashed gap to fill it, drag a block's edge to stretch it"
+                     : "\(Format.duration(untracked)) untracked · click a dashed gap to fill it, drag a block's edge to stretch it")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textTertiary)
                     .padding(.top, 2)
@@ -229,6 +228,106 @@ struct DayTimeline: View {
         }
         .padding(12)
         .groupedCard()
+    }
+}
+
+/// One block on the day timeline. Click to edit; drag an edge to resize, the middle to move
+/// (a running block only moves its start); right-click to split, merge or delete.
+private struct TimelineBlock: View {
+    let row: EntryRow
+    let range: DateInterval
+    let width: CGFloat
+    let lower: Date
+    let upper: Date
+    @Binding var hovered: String?
+    var onSelect: (Entry) -> Void
+    @Environment(TrackingEngine.self) private var engine
+    @State private var drag: TimelineDrag?
+    @State private var proposal: DateInterval?
+    @State private var pointer: CGFloat = 0
+
+    private static let edge: CGFloat = 6
+
+    private func x(_ d: Date) -> CGFloat { CGFloat(d.timeIntervalSince(range.start) / range.duration) * width }
+    private func date(atX local: CGFloat) -> Date {
+        shown.start.addingTimeInterval(TimeInterval(local / max(width, 1)) * range.duration)
+    }
+
+    private var shown: DateInterval { proposal ?? DateInterval(start: row.start, end: max(row.start, row.end)) }
+    private var blockWidth: CGFloat { max(3, x(shown.end) - x(shown.start) - 1) }
+
+    private func mode(at local: CGFloat) -> TimelineDrag.Mode? {
+        let edge = min(Self.edge, blockWidth / 3)
+        if local <= edge { return .start }
+        if row.isRunning { return nil }
+        if local >= blockWidth - edge { return .end }
+        return .move
+    }
+
+    var body: some View {
+        let id = "\(row.id)"
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(Color(hex: row.colorHex).opacity(hovered == id || drag != nil ? 1 : 0.85))
+            .overlay(alignment: .trailing) {
+                if row.isRunning { PulsingDot(color: .white, size: 6).padding(.trailing, 4) }
+            }
+            .overlay(alignment: .top) {
+                if let proposal {
+                    Text(Format.timeRange(proposal.start, proposal.end))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
+                        .fixedSize()
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.regularMaterial, in: Capsule())
+                        .offset(y: -20)
+                }
+            }
+            .frame(width: blockWidth, height: 26)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let p):
+                    pointer = p.x
+                    hovered = id
+                    (mode(at: p.x) == .move || mode(at: p.x) == nil ? NSCursor.arrow : NSCursor.resizeLeftRight).set()
+                case .ended:
+                    if hovered == id { hovered = nil }
+                    if drag == nil { NSCursor.arrow.set() }
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 3)
+                .onChanged { value in
+                    if drag == nil {
+                        guard let mode = mode(at: value.startLocation.x) else { return }
+                        drag = TimelineDrag(mode: mode, start: row.start, end: row.end, lower: lower, upper: upper)
+                    }
+                    proposal = drag?.proposal(delta: TimeInterval(value.translation.width / max(width, 1)) * range.duration)
+                }
+                .onEnded { _ in
+                    if let proposal, proposal.start != row.start || proposal.end != row.end {
+                        engine.setInterval(row.entry, start: proposal.start, end: proposal.end)
+                    }
+                    drag = nil
+                    proposal = nil
+                    NSCursor.arrow.set()
+                })
+            .onTapGesture { onSelect(row.entry) }
+            .contextMenu { menu }
+            .offset(x: x(shown.start), y: 3)
+            .help("\(row.entry.activity?.label.asDisplayLabel ?? row.name) · \(Format.timeRange(row.start, row.end)) · \(Format.duration(row.total))")
+    }
+
+    @ViewBuilder private var menu: some View {
+        let splitAt = TimelineDrag.snapped(date(atX: pointer))
+        Button("Edit…") { onSelect(row.entry) }
+        if splitAt.timeIntervalSince(row.start) >= 60, row.end.timeIntervalSince(splitAt) >= 60 {
+            Button("Split at \(Format.clock(splitAt))") { engine.split(row.entry, at: splitAt) }
+        }
+        if let previous = engine.mergeCandidate(before: row.entry), let end = previous.end {
+            Button("Merge with \(Format.timeRange(previous.start, end))") { engine.merge(previous, row.entry) }
+        }
+        Divider()
+        Button("Delete", role: .destructive) { engine.deleteEntry(row.entry) }
     }
 }
 
@@ -240,11 +339,11 @@ struct UndoBanner: View {
         if let deleted = engine.recentlyDeleted {
             HStack(spacing: 12) {
                 Image(systemName: "trash").foregroundStyle(Theme.textTertiary)
-                Text("Deleted \(deleted.label.asDisplayLabel) (\(Format.duration(deleted.end.timeIntervalSince(deleted.start))))")
+                Text("Deleted \(deleted.label.asDisplayLabel) (\(Format.duration(deleted.duration)))")
                     .lineLimit(1)
-                Button("Undo") { engine.undoDelete() }
+                Button("Undo") { engine.undo() }
                     .buttonStyle(.link)
-                    .keyboardShortcut("z", modifiers: .command)
+                    .help("⌘Z")
             }
             .font(.system(size: 12.5))
             .padding(.horizontal, 14)

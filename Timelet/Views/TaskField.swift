@@ -4,7 +4,7 @@ import SwiftUI
 /// ↑↓ choose, ⇥ or ⏎ accept, ⎋ (or typing on) ignores the list.
 struct TaskField: View {
     @Binding var text: String
-    var placeholder = "Project: what you did"
+    var placeholder = String(localized: "Project: what you did")
     var autofocus = false
     /// Labels listed first while the field is empty.
     var preferred: [String] = []
@@ -19,7 +19,14 @@ struct TaskField: View {
         guard focused, dismissedFor != text else { return [] }
         var ranked = Ranking.rank(all, query: q)
         if q.isEmpty, !preferred.isEmpty {
-            let first = preferred.compactMap { label in ranked.first { $0.label == label } }
+            // A preferred task may be new, e.g. a meeting never logged before.
+            let first = preferred.map { label in
+                ranked.first { $0.label == label } ?? {
+                    let (p, a) = EntryParser.splitLabel(label)
+                    return TaskSuggestion(project: p, activity: a, colorHex: engine.projectColorHex(named: p) ?? Theme.palette[0],
+                                          lastUsed: engine.now, uses: 0)
+                }()
+            }
             ranked = first + ranked.filter { s in !first.contains { $0.label == s.label } }
         }
         ranked = Array(ranked.prefix(5))

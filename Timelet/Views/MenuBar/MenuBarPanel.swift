@@ -125,7 +125,7 @@ struct MenuBarPanel: View {
                 Image(systemName: "pause.fill")
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.textTertiary)
-                Text((engine.lastActivityLabel ?? "Paused").asDisplayLabel)
+                Text((engine.lastActivityLabel ?? String(localized: "Paused")).asDisplayLabel)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
@@ -207,7 +207,7 @@ struct MenuBarPanel: View {
 
 struct MenuActionRowLabel: View {
     let icon: String
-    let title: String
+    let title: LocalizedStringKey
     var body: some View {
         HStack(spacing: 9) {
             Image(systemName: icon)
@@ -227,7 +227,7 @@ struct MenuActionRowLabel: View {
 
 private struct MenuActionRow: View {
     let icon: String
-    let title: String
+    let title: LocalizedStringKey
     let action: () -> Void
 
     var body: some View {

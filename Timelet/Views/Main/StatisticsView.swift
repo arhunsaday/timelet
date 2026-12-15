@@ -5,7 +5,7 @@ import Charts
 enum StatsPeriod: String, CaseIterable, Identifiable {
     case week, month
     var id: String { rawValue }
-    var label: String { self == .week ? "Week" : "Month" }
+    var label: String { self == .week ? String(localized: "Week") : String(localized: "Month") }
     var component: Calendar.Component { self == .week ? .weekOfYear : .month }
 
     /// The week or month containing `date`.
@@ -17,9 +17,9 @@ enum StatsPeriod: String, CaseIterable, Identifiable {
     func title(_ date: Date, now: Date) -> String {
         if self == .week { return Format.weekTitle(date, now: now) }
         let cal = Calendar.current
-        if cal.isDate(date, equalTo: now, toGranularity: .month) { return "This Month" }
+        if cal.isDate(date, equalTo: now, toGranularity: .month) { return String(localized: "This Month") }
         if let last = cal.date(byAdding: .month, value: -1, to: now), cal.isDate(date, equalTo: last, toGranularity: .month) {
-            return "Last Month"
+            return String(localized: "Last Month")
         }
         return Format.monthYear(date)
     }
@@ -59,17 +59,18 @@ struct StatsModel {
     /// Average over calendar days elapsed in the period (so zero days count).
     var avgPerDay: TimeInterval { elapsedDays > 0 ? total / Double(elapsedDays) : 0 }
 
-    static func build(entries: [Entry], interval: DateInterval, now: Date) -> StatsModel {
+    static func build(entries: [Entry], interval: DateInterval, now: Date, step: TimeInterval) -> StatsModel {
         let cal = Calendar.current
-        let completed = entries.filter {
-            interval.contains($0.start) && !($0.activity?.project?.isArchived ?? false)
-        }
+        let completed = entries.filter { interval.contains($0.start) }
+        let reported = Totals.byProjectDay(completed, now: now, step: step)
+        var projectsByID: [PersistentIdentifier: Project] = [:]
+        for entry in completed { if let p = entry.activity?.project { projectsByID[p.persistentModelID] = p } }
 
         // Per-project totals (also drives a consistent stacking order across days).
         var byProject: [PersistentIdentifier: (name: String, color: String, total: TimeInterval)] = [:]
-        for entry in completed {
-            guard let project = entry.activity?.project else { continue }
-            byProject[project.persistentModelID, default: (project.name, project.colorHex, 0)].total += entry.duration(asOf: now)
+        for (key, seconds) in reported {
+            guard let id = key.project, let project = projectsByID[id] else { continue }
+            byProject[id, default: (project.name, project.colorHex, 0)].total += seconds
         }
         let projects = byProject
             .map { ProjectTotal(id: $0.key, name: $0.value.name, colorHex: $0.value.color, seconds: $0.value.total) }
@@ -80,9 +81,9 @@ struct StatsModel {
         var cursor = cal.startOfDay(for: interval.start)
         while cursor < interval.end {
             var perProject: [PersistentIdentifier: (color: String, seconds: TimeInterval)] = [:]
-            for entry in completed where cal.isDate(entry.start, inSameDayAs: cursor) {
-                guard let project = entry.activity?.project else { continue }
-                perProject[project.persistentModelID, default: (project.colorHex, 0)].seconds += entry.duration(asOf: now)
+            for (key, seconds) in reported where key.day == cursor {
+                guard let id = key.project, let project = projectsByID[id] else { continue }
+                perProject[id, default: (project.colorHex, 0)].seconds += seconds
             }
             let total = perProject.values.reduce(0) { $0 + $1.seconds }
             // Emit smallest-ranked project first (bottom) so the biggest sits on top.
@@ -98,7 +99,7 @@ struct StatsModel {
         return StatsModel(
             days: days,
             projects: projects,
-            total: completed.reduce(0) { $0 + $1.duration(asOf: now) },
+            total: reported.values.reduce(0, +),
             elapsedDays: max(1, days.filter { $0.date <= today }.count),
             maxDayHours: days.map { $0.total / 3600 }.max() ?? 0
         )
@@ -122,6 +123,7 @@ struct StatisticsContent: View {
     let period: StatsPeriod
     let interval: DateInterval
     @Environment(TrackingEngine.self) private var engine
+    @Environment(AppSettings.self) private var settings
     @Query private var entries: [Entry]
 
     init(period: StatsPeriod, date: Date) {
@@ -131,7 +133,7 @@ struct StatisticsContent: View {
     }
 
     var body: some View {
-        let model = StatsModel.build(entries: entries, interval: interval, now: engine.now)
+        let model = StatsModel.build(entries: entries, interval: interval, now: engine.now, step: settings.roundingStep)
 
         VStack(alignment: .leading, spacing: 18) {
             header(model)
@@ -229,7 +231,7 @@ struct StatisticsContent: View {
         .frame(height: CGFloat(max(1, projects.count)) * 40 + 12)
     }
 
-    private func card(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+    private func card(_ title: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))

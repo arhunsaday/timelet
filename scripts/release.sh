@@ -39,4 +39,6 @@ xcodebuild build \
   DEVELOPMENT_TEAM="" \
   PROVISIONING_PROFILE_SPECIFIER=""
 
-scripts/distribute.sh "$DERIVED/Build/Products/Release/Timelet.app" "dist/Timelet-$VERSION.dmg"
+# The hardened runtime blocks calendar access unless the signature carries the entitlement.
+ENTITLEMENTS="${ENTITLEMENTS:-Timelet/Timelet.entitlements}" \
+  scripts/distribute.sh "$DERIVED/Build/Products/Release/Timelet.app" "dist/Timelet-$VERSION.dmg"

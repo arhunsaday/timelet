@@ -7,13 +7,13 @@ struct ShortcutsSettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var refused: [String] = []
 
-    private let inApp: [(String, String)] = [
+    private let inApp: [(LocalizedStringKey, String)] = [
         ("Check in", "⌘K"), ("Add time", "⌘N"), ("Pause / resume", "⇧⌘P"), ("Stop tracking", "⌘."),
         ("Today · Week · Statistics", "⌘1 ⌘2 ⌘3"), ("Previous / next day", "⌘[  ⌘]"), ("Go to today", "⌘T"),
         ("Export CSV", "⇧⌘E"),
     ]
 
-    private let inCheckIn: [(String, String)] = [
+    private let inCheckIn: [(LocalizedStringKey, String)] = [
         ("Save / switch", "⏎"), ("Keep going", "⎋"), ("Choose a suggestion", "↑ ↓"),
         ("Complete the highlighted task", "⇥"), ("Pick recent task 1–5", "⌘1 … ⌘5"), ("Add a note", "⌘N"),
     ]
@@ -59,15 +59,15 @@ struct ShortcutsSettingsView: View {
     }
 
     private var warnings: [String] {
-        var out = refused.map { "macOS refused the \($0) shortcut — another app probably uses it." }
+        var out = refused.map { String(localized: "macOS refused the \($0) shortcut — another app probably uses it.") }
         for combo in [settingsEnv.checkInHotkey, settingsEnv.pauseHotkey].compactMap({ $0 }) {
             if let w = combo.conflictWarning { out.append(w) }
         }
-        if let a = settingsEnv.checkInHotkey, a == settingsEnv.pauseHotkey { out.append("Both actions use \(a.display).") }
+        if let a = settingsEnv.checkInHotkey, a == settingsEnv.pauseHotkey { out.append(String(localized: "Both actions use \(a.display).")) }
         return out
     }
 
-    @ViewBuilder private func list(_ items: [(String, String)]) -> some View {
+    @ViewBuilder private func list(_ items: [(LocalizedStringKey, String)]) -> some View {
         ForEach(Array(items.enumerated()), id: \.offset) { index, item in
             if index > 0 { Hairline() }
             SettingsRow(label: item.0) { KeyCap(text: item.1) }
@@ -86,7 +86,7 @@ struct ShortcutRecorder: View {
     var body: some View {
         HStack(spacing: 6) {
             Button(action: toggle) {
-                Text(recording ? "Type shortcut…" : (combo?.display ?? "None"))
+                Text(recording ? String(localized: "Type shortcut…") : (combo?.display ?? String(localized: "None")))
                     .font(.system(size: 12, weight: .medium))
                     .monospacedDigit()
                     .frame(minWidth: 96)
