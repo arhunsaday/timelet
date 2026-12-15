@@ -22,6 +22,8 @@ final class Pomodoro {
 
     private(set) var phase: Phase?
     private(set) var phaseEnd: Date?
+    /// Length of the current phase, as it was when the phase began.
+    private(set) var phaseLength: TimeInterval = 0
     /// Focus sessions finished in this cycle.
     private(set) var completed = 0
     /// Refreshed every second while a cycle runs, for countdowns.
@@ -97,7 +99,8 @@ final class Pomodoro {
         let t = clock()
         now = t
         phase = next
-        phaseEnd = t.addingTimeInterval(TimeInterval(minutes(for: next) * 60))
+        phaseLength = TimeInterval(minutes(for: next) * 60)
+        phaseEnd = t.addingTimeInterval(phaseLength)
         if usesTimer, timer == nil {
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }

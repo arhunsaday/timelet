@@ -58,7 +58,7 @@ On an empty field, the list starts with what fits the moment: the calendar meeti
 | **Focus sessions** | Pomodoro on the running task (**⌥⌘F**): focus, then a break that pauses tracking and resumes the task when it ends. Check-ins wait while you focus. Lengths in Settings |
 | **Add time** | **⌘N**. One field understands `45m`, `1h30`, `9-10:30`, `2pm to 3:15pm`, optionally after a day (`yesterday 9-10`, `mon 2pm to 3pm`), and the French equivalents (`hier de 14h à 15h30`, `lun. 2 heures`); it shows the exact interval, and warns about overlaps or future times. Opened from a gap, it suggests the tasks either side first. **Add & Next** (⌥⏎) keeps it open for the next stretch |
 | **Edit** | Click any block. Autocomplete for the task, ±5/15 min nudges for start and end, *Track again*, delete (with **Undo**) |
-| **Menu bar** | Timer, task and timer, today's total, or icon only. The popover shows today's total, the next check-in, and switches to a recent task in one click |
+| **Menu bar** | Timer, task and timer, today's total, or icon only. The stopwatch icon fills up until the next check-in, empties during a focus session, and shows pause and break. The popover shows today's total, the next check-in, and switches to a recent task in one click |
 | **Work hours** | Days and hours when check-ins happen. **Done for today** stops and stays quiet until the next working day |
 | **Rounding** | Round reported totals to 1–30 minutes, once per project per day, so twenty 1-minute blocks never become 100 minutes. Recorded times are never changed, so switching it off is lossless |
 | **Export** | **⇧⌘E**: CSV for today, this/last week, this/last month, or everything. Rows carry exact minutes |

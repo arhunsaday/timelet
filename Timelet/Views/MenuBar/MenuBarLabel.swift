@@ -7,13 +7,21 @@ struct MenuBarLabel: View {
     @Environment(Pomodoro.self) private var pomodoro
 
     var body: some View {
-        let icon = pomodoro.isFocusing ? "target" : pomodoro.isOnBreak ? "cup.and.saucer"
-            : engine.isPaused ? "pause.circle" : (engine.runningEntry != nil ? "timer" : "timer.circle")
+        let icon = Image(nsImage: MenuBarIcon.image(state))
         if let text {
-            Label(text, systemImage: icon).monospacedDigit()
+            Label { Text(text).monospacedDigit() } icon: { icon }
         } else {
-            Image(systemName: icon)
+            icon
         }
+    }
+
+    private var state: MenuBarIcon.State {
+        MenuBarIcon.state(
+            running: engine.runningEntry != nil, paused: engine.isPaused,
+            focusing: pomodoro.isFocusing, onBreak: pomodoro.isOnBreak,
+            nextAsk: engine.canAsk ? engine.nextAskAt : nil,
+            askInterval: TimeInterval(settings.askIntervalMinutes * 60),
+            focusRemaining: pomodoro.remaining, focusLength: pomodoro.phaseLength, now: engine.now)
     }
 
     private var text: String? {

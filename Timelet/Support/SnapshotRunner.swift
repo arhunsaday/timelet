@@ -112,6 +112,22 @@ enum SnapshotRunner {
                 MenuBarPanel().frame(width: 264).background(Color(hex: "F6F6F8")),
                 app: app, to: dir.appendingPathComponent("2c_menubar.png"))
 
+            // 2f — menu-bar icon states, on a light and a dark menu bar.
+            let iconStates: [MenuBarIcon.State] = [.idle, .tracking(progress: 0.4), .paused, .focusing(remaining: 0.7), .onBreak]
+            renderApp(
+                VStack(spacing: 0) {
+                    ForEach([Color(white: 0.93), Color(white: 0.14)], id: \.self) { bar in
+                        HStack(spacing: 16) {
+                            ForEach(iconStates, id: \.self) { state in
+                                Image(nsImage: MenuBarIcon.image(state)).renderingMode(.template)
+                            }
+                        }
+                        .foregroundStyle(bar == Color(white: 0.14) ? Color.white : Color.black)
+                        .padding(.horizontal, 12).frame(height: 24).background(bar)
+                    }
+                },
+                app: app, to: dir.appendingPathComponent("2f_menubar_icons.png"))
+
             // 2d — settings General tab content.
             renderApp(
                 GeneralSettingsContent()
