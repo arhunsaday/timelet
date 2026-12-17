@@ -38,6 +38,11 @@ struct GeneralSettingsContent: View {
                 }
                 SettingsFootnote(verbatim: settings.checkInStyle.help)
                 Hairline()
+                SettingsRow(label: "Split time when I switch tasks") {
+                    Toggle("", isOn: $settings.splitsTimeAtCheckIn)
+                        .labelsHidden().toggleStyle(.switch).tint(Theme.toggleOn)
+                }
+                Hairline()
                 SettingsRow(label: "Only during work hours") {
                     Toggle("", isOn: $settings.workHoursOnly)
                         .labelsHidden().toggleStyle(.switch).tint(Theme.toggleOn)

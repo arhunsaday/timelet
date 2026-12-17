@@ -12,7 +12,7 @@ Native **SwiftUI + SwiftData**, macOS 14+, local-only: no account, no server, no
 ## How it works
 
 - **Answer once, it keeps counting.** Type `Project: what you're doing` (or pick a recent task) and Timelet times it until you switch.
-- **It checks in gently.** At your interval, a small card appears in the corner: *Still on Timelet: Electron refactor?* It never takes the keyboard, so you can't type into it by accident. Ignore it and the task keeps running; click **Switch…** to change.
+- **It checks in gently.** At your interval, a small card appears in the corner: *Still on Timelet: Electron refactor?* It never takes the keyboard, so you can't type into it by accident. Ignore it and the task keeps running; click **Switch…** to change. Switching there splits the time since the previous check-in in half between the two tasks, unless you type when you switched (Settings › General to turn it off).
 - **Or check in yourself** from anywhere with **⌃⌥T** (configurable).
 - **It notices when you're away.** Idle time, sleep and a locked screen are cut out of the running task. When you come back, it asks what you were doing: lunch, a meeting, or nothing worth logging.
 - **It never invents time.** If Timelet was quit or crashed mid-task, the task ends when the app was last running, not when you reopen it.

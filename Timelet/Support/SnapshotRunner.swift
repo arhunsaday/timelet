@@ -104,7 +104,7 @@ enum SnapshotRunner {
 
             // 2b — check-in panel.
             renderApp(
-                CheckInPanel(engine: app.engine, pomodoro: app.pomodoro, suggester: app.suggester, context: WorkContext(), mode: .regular, onDone: {}),
+                CheckInPanel(engine: app.engine, pomodoro: app.pomodoro, suggester: app.suggester, context: WorkContext(), mode: .regular(scheduled: false), onDone: {}),
                 app: app, to: dir.appendingPathComponent("2b_checkin.png"))
 
             // 2c — menu-bar popover.

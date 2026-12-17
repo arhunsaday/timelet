@@ -299,6 +299,46 @@ final class TrackingEngineTests: XCTestCase {
         XCTAssertEqual(asked, 1, "does not ask twice in a row")
     }
 
+    func testSwitchingAtACheckInSplitsTheTimeSinceTheLastOne() {
+        engine.track("A: x")
+        advance(20)
+        engine.answerCheckIn("B: y")
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertEqual(entries[0].end, start.addingTimeInterval(600))
+        XCTAssertEqual(entries[1].start, start.addingTimeInterval(600))
+        XCTAssertEqual(engine.currentActivity?.label, "B:y")
+    }
+
+    func testAnIgnoredCheckInCountsForTheNextSplit() {
+        engine.track("A: x")
+        advance(20)
+        engine.markCheckedIn() // the reminder faded away
+        advance(20)
+        engine.answerCheckIn("B: y")
+        XCTAssertEqual(entries[0].end, start.addingTimeInterval(30 * 60))
+        XCTAssertEqual(entries[1].start, start.addingTimeInterval(30 * 60))
+    }
+
+    func testATypedTimeWinsOverTheSplit() {
+        engine.track("A: x")
+        advance(20)
+        engine.answerCheckIn("B: y 2m ago")
+        XCTAssertEqual(entries[1].start, clock.now.addingTimeInterval(-120))
+    }
+
+    func testSwitchingAtACheckInStartsNowWhenSplittingIsOff() {
+        settings.splitsTimeAtCheckIn = false
+        engine.track("A: x")
+        advance(20)
+        engine.answerCheckIn("B: y")
+        XCTAssertEqual(entries[0].end, clock.now)
+        XCTAssertEqual(entries[1].start, clock.now)
+    }
+
+    func testSplittingIsOnByDefault() {
+        XCTAssertTrue(AppSettings(defaults: UserDefaults(suiteName: "timelet-tests-\(UUID().uuidString)")!).splitsTimeAtCheckIn)
+    }
+
     func testNoAskOutsideWorkHoursOrWhileSnoozed() {
         var asked = 0
         engine.onAskDue = { asked += 1 }

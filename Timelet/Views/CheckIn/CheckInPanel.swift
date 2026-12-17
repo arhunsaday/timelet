@@ -2,10 +2,12 @@ import SwiftUI
 
 /// What the check-in is asking about.
 enum CheckInMode {
-    case regular
+    /// `scheduled`: answering the reminder, rather than a check-in opened by hand.
+    case regular(scheduled: Bool)
     case away(seconds: TimeInterval)
 
     var isAway: Bool { if case .away = self { true } else { false } }
+    var isScheduled: Bool { if case .regular(scheduled: true) = self { true } else { false } }
 }
 
 /// The "What are you working on?" check-in (screen 2b), also used for "Welcome back".
@@ -417,7 +419,8 @@ struct CheckInPanel: View {
         switch answer {
         case .keep:
             if let current = currentLabel, !note.isEmpty { engine.track(current, note: note) } else { engine.continuePrevious() }
-        case .start(let label): engine.track(label, note: note)
+        case .start(let label):
+            if mode.isScheduled { engine.answerCheckIn(label, note: note) } else { engine.track(label, note: note) }
         case .logAway(let label): engine.logAway(as: label, note: note)
         }
         learn(from: answer)

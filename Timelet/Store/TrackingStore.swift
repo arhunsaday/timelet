@@ -38,6 +38,8 @@ final class TrackingEngine: TrackingStore {
     private(set) var snoozedUntil: Date?
     /// When the next scheduled check-in is due. Moves forward on every check-in.
     private(set) var nextAskAt: Date?
+    /// The last check-in: an answer, a dismissal, or a reminder left to fade away.
+    @ObservationIgnored private var lastCheckInAt: Date
     /// An away period (idle, sleep, lock, app closed) waiting for the user to log or discard it.
     private(set) var pendingAway: DateInterval?
 
@@ -95,6 +97,7 @@ final class TrackingEngine: TrackingStore {
         self.clock = clock
         self.defaults = defaults
         self.now = clock()
+        self.lastCheckInAt = clock()
         recoverOnLaunch()
         markCheckedIn()
         // Every step is grouped explicitly (`recordUndo`), so steps never merge within a run-loop pass.
@@ -110,12 +113,19 @@ final class TrackingEngine: TrackingStore {
     /// Starts `text` (`Project:Activity`, optionally "20m ago" / "since 14:30"), ending whatever
     /// was running at that moment. The same task just keeps running (and takes the note).
     func track(_ text: String, note: String? = nil) {
-        untracked { trackNow(text, note: note) }
+        untracked { trackNow(text, note: note, atCheckIn: false) }
     }
 
-    private func trackNow(_ text: String, note: String?) {
+    /// `track`, answering a scheduled check-in: with `splitsTimeAtCheckIn`, a new task without a
+    /// typed time takes over halfway between the previous check-in and now.
+    func answerCheckIn(_ text: String, note: String? = nil) {
+        untracked { trackNow(text, note: note, atCheckIn: true) }
+    }
+
+    private func trackNow(_ text: String, note: String?, atCheckIn: Bool) {
         let t = clock()
         now = t
+        let previousCheckIn = lastCheckInAt
         let parsed = EntryParser.checkIn(text, now: t)
         let activity = findOrCreateActivity(named: parsed.activity, in: findOrCreateProject(named: parsed.project))
         let note = Self.cleaned(note)
@@ -129,6 +139,10 @@ final class TrackingEngine: TrackingStore {
 
         var start = min(parsed.start ?? t, t)
         if let running = runningEntry {
+            if atCheckIn, parsed.start == nil, settings.splitsTimeAtCheckIn {
+                let from = max(running.start, previousCheckIn)
+                start = from.addingTimeInterval(t.timeIntervalSince(from) / 2)
+            }
             if start <= running.start.addingTimeInterval(30) {
                 context.delete(running) // the backdated task replaces the one that barely started
             } else {
@@ -527,6 +541,7 @@ final class TrackingEngine: TrackingStore {
 
     /// The user just answered (or the panel was dismissed): next ask is one interval away.
     func markCheckedIn() {
+        lastCheckInAt = clock()
         nextAskAt = clock().addingTimeInterval(TimeInterval(max(1, settings.askIntervalMinutes) * 60))
     }
 

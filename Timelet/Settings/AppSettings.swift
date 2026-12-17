@@ -79,6 +79,9 @@ final class AppSettings {
     var idleDetectionEnabled: Bool { didSet { d.set(idleDetectionEnabled, forKey: Key.idleEnabled) } }
     var idleThresholdMinutes: Int { didSet { d.set(idleThresholdMinutes, forKey: Key.idleThreshold) } }
     var checkInStyle: CheckInStyle { didSet { d.set(checkInStyle.rawValue, forKey: Key.checkInStyle) } }
+    /// Switching task at a scheduled check-in splits the time since the previous check-in in
+    /// half between the two tasks, instead of starting the new task at the answer.
+    var splitsTimeAtCheckIn: Bool { didSet { d.set(splitsTimeAtCheckIn, forKey: Key.splitsTimeAtCheckIn) } }
 
     // Suggestions
     /// Put first the tasks usually done in the app in front.
@@ -148,6 +151,7 @@ final class AppSettings {
         idleDetectionEnabled = d.object(forKey: Key.idleEnabled) as? Bool ?? true
         idleThresholdMinutes = d.object(forKey: Key.idleThreshold) as? Int ?? 5
         checkInStyle = CheckInStyle(rawValue: d.string(forKey: Key.checkInStyle) ?? "") ?? .gentle
+        splitsTimeAtCheckIn = d.object(forKey: Key.splitsTimeAtCheckIn) as? Bool ?? true
         contextFromApps = d.object(forKey: Key.contextFromApps) as? Bool ?? true
         contextFromWindowTitles = d.object(forKey: Key.contextFromWindowTitles) as? Bool ?? false
         calendarSuggestions = d.object(forKey: Key.calendarSuggestions) as? Bool ?? false
@@ -192,6 +196,7 @@ final class AppSettings {
         static let idleEnabled = "idleDetectionEnabled"
         static let idleThreshold = "idleThresholdMinutes"
         static let checkInStyle = "checkInStyle"
+        static let splitsTimeAtCheckIn = "splitsTimeAtCheckIn"
         static let contextFromApps = "contextFromApps"
         static let contextFromWindowTitles = "contextFromWindowTitles"
         static let calendarSuggestions = "calendarSuggestions"

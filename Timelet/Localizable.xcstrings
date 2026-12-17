@@ -3104,6 +3104,16 @@
         }
       }
     },
+    "Split time when I switch tasks": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Répartir le temps quand je change de tâche"
+          }
+        }
+      }
+    },
     "Start": {
       "localizations": {
         "fr": {

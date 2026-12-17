@@ -37,7 +37,7 @@ final class CheckInController {
     /// Scheduled check-in: a gentle card or the full panel, per Settings.
     func ask() {
         guard !isPresented, !isNudging else { return }
-        if settings?.checkInStyle == .focused { present() } else { showNudge() }
+        if settings?.checkInStyle == .focused { present(scheduled: true) } else { showNudge() }
     }
 
     /// The global shortcut: open the check-in, or close it if it is already open.
@@ -50,7 +50,7 @@ final class CheckInController {
         }
     }
 
-    func present() {
+    func present(scheduled: Bool = false) {
         guard let engine else { return }
         hideNudge()
         show(CheckInPanel(
@@ -58,7 +58,7 @@ final class CheckInController {
             pomodoro: pomodoro,
             suggester: suggester,
             context: captureContext(),
-            mode: .regular,
+            mode: .regular(scheduled: scheduled),
             onDone: { [weak self] in self?.dismiss() }
         ))
     }
@@ -99,7 +99,7 @@ final class CheckInController {
                 self?.engine?.continuePrevious()
                 self?.hideNudge()
             },
-            onChange: { [weak self] in self?.present() },
+            onChange: { [weak self] in self?.present(scheduled: true) },
             onSnooze: { [weak self] seconds in
                 self?.engine?.snooze(for: seconds)
                 self?.hideNudge()
